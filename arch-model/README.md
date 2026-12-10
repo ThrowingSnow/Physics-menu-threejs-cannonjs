@@ -96,6 +96,13 @@ holt alles zurück. Die Fenster sind aufklappbar; am Handy starten sie zugeklapp
 Im GLB ist das Modell als Baum **Stockwerk → Bauteil** aufgebaut (z. B. `EG/Shell`),
 in Blender erscheinen die Etagen also als eigene Gruppen im Outliner.
 
+Bauteile im GLB: Türen mit Türblatt (offen zur Raumseite), Fenster mit Glas,
+Rahmen, Sprossen und Fensterbank, Wendeltreppe mit Spindel, Handlauf und
+Stäben, Theken (`"style": "counter"`) mit Holzplatte auf dunklem Korpus.
+Die 2D-Pläne (`--plan`) sind im Stil eines Architekturplans gezeichnet:
+geschnittene Wände schwarz, Türaufschläge, Fenster, m² pro Raum,
+Sanitärsymbole, Massketten, Massstab und Plankopf.
+
 ---
 
 ## Konventionen

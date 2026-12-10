@@ -24,14 +24,22 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 MATS = {
-    "shell":  {"rgba": (0.80, 0.82, 0.85, 0.16), "blend": True,  "double": True},
-    "slab":   {"rgba": (0.74, 0.75, 0.78, 0.13), "blend": True,  "double": True},
-    "roof":   {"rgba": (0.58, 0.44, 0.40, 0.17), "blend": True,  "double": True},
-    "part":   {"rgba": (0.93, 0.93, 0.96, 1.00), "blend": False, "double": True},
-    "stair":  {"rgba": (0.62, 0.64, 0.68, 0.95), "blend": True,  "double": True},
-    "column": {"rgba": (0.50, 0.50, 0.56, 1.00), "blend": False, "double": False},
-    "appli":  {"rgba": (0.86, 0.88, 0.92, 1.00), "blend": False, "double": False},
-    "beam":   {"rgba": (0.74, 0.60, 0.40, 1.00), "blend": False, "double": True},
+    # Huelle bewusst durchsichtig (Vogelperspektive), alles Innere als "weisses Architekturmodell"
+    "shell":  {"rgba": (0.86, 0.88, 0.92, 0.14), "blend": True,  "double": True},
+    "slab":   {"rgba": (0.80, 0.81, 0.84, 0.24), "blend": True,  "double": True},
+    "roof":   {"rgba": (0.56, 0.42, 0.37, 0.22), "blend": True,  "double": True},
+    "part":   {"rgba": (0.95, 0.94, 0.92, 1.00), "blend": False, "double": True},
+    "stair":  {"rgba": (0.74, 0.74, 0.76, 1.00), "blend": False, "double": True},
+    "rail":   {"rgba": (0.16, 0.17, 0.19, 1.00), "blend": False, "double": True},
+    "column": {"rgba": (0.58, 0.58, 0.61, 1.00), "blend": False, "double": False},
+    "appli":  {"rgba": (0.94, 0.95, 0.97, 1.00), "blend": False, "double": False},
+    "ctop":   {"rgba": (0.72, 0.52, 0.31, 1.00), "blend": False, "double": False},
+    "cbase":  {"rgba": (0.22, 0.22, 0.25, 1.00), "blend": False, "double": False},
+    "beam":   {"rgba": (0.71, 0.55, 0.35, 1.00), "blend": False, "double": True},
+    "door":   {"rgba": (0.47, 0.34, 0.24, 1.00), "blend": False, "double": True},
+    "frame":  {"rgba": (0.20, 0.21, 0.23, 1.00), "blend": False, "double": True},
+    "sill":   {"rgba": (0.90, 0.90, 0.90, 1.00), "blend": False, "double": False},
+    "glass":  {"rgba": (0.62, 0.80, 0.95, 0.28), "blend": True,  "double": True},
     "trott":  {"rgba": (0.55, 0.56, 0.58, 1.00), "blend": True,  "double": True},
 }
 def room_material(c): return {"rgba": (c[0], c[1], c[2], 1.0), "blend": False, "double": False}
@@ -72,10 +80,32 @@ class MeshBuilder:
         q("010","011","111","110"); q("000","100","101","001")
 
 
+def beam_seg(mb, group, matkey, mat, p0, p1, w, h):
+    """Quader entlang der Strecke p0->p1 (beliebige Richtung), Querschnitt w x h."""
+    p0 = np.array(p0, float); p1 = np.array(p1, float); d = p1 - p0; L = np.linalg.norm(d)
+    if L < 1e-6: return
+    d /= L; up = np.array([0.0, 1.0, 0.0])
+    if abs(np.dot(d, up)) > 0.95: up = np.array([1.0, 0.0, 0.0])
+    sv = np.cross(d, up); sv /= np.linalg.norm(sv); uv = np.cross(sv, d)
+    sv *= w/2; uv *= h/2
+    c = [p0-sv-uv, p0+sv-uv, p0+sv+uv, p0-sv+uv, p1-sv-uv, p1+sv-uv, p1+sv+uv, p1-sv+uv]
+    for a, b_, c_, d_ in ((0,3,2,1), (4,5,6,7), (0,1,5,4), (1,2,6,5), (2,3,7,6), (3,0,4,7)):
+        mb.quad(group, matkey, mat, c[a], c[b_], c[c_], c[d_])
+
+
+def prism(mb, group, matkey, mat, cx, cz, r, y0, y1, sides=12):
+    """Senkrechter Zylinder (Prisma) - z.B. Treppenspindel."""
+    pts = [(cx + r*math.cos(2*math.pi*i/sides), cz + r*math.sin(2*math.pi*i/sides)) for i in range(sides)]
+    for i in range(sides):
+        (x0, z0), (x1, z1) = pts[i], pts[(i+1) % sides]
+        mb.quad(group, matkey, mat, (x0, y0, z0), (x1, y0, z1), (x1, y1, z1), (x0, y1, z0))
+        mb.tri(group, matkey, mat, (cx, y1, cz), (x1, y1, z1), (x0, y1, z0))
+
+
 # ===========================================================================
 # Bau-Helfer
 # ===========================================================================
-def wall(mb, group, matkey, mat, axis, at, s_from, s_to, base_y, height, thick, openings=None):
+def wall(mb, group, matkey, mat, axis, at, s_from, s_to, base_y, height, thick, openings=None, swing=1):
     """Achsparallele Wand mit Oeffnungen (Pfosten/Bruestung/Sturz, kein CSG).
     axis='x': laeuft in X, z fix=at.  axis='z': laeuft in Z, x fix=at.
     openings in ABSOLUTEN Laufkoordinaten (gleiche Achse wie s_from/s_to)."""
@@ -92,7 +122,35 @@ def wall(mb, group, matkey, mat, axis, at, s_from, s_to, base_y, height, thick, 
         if o1 <= o0: continue
         panel(cur, o0, 0, height); panel(o0, o1, 0, o["y0"]); panel(o0, o1, o["y1"], height)
         cur = o1
+        opening_parts(mb, axis, at, o0, o1, base_y, min(o["y1"], height), o["y0"], thick, o.get("kind"), swing)
     panel(cur, s_to, 0, height)
+
+
+def opening_parts(mb, axis, at, o0, o1, base_y, y1, y0, thick, kind, swing):
+    """Tuerblatt(er) bzw. Fenster in eine Wandoeffnung setzen (Gruppe "Openings")."""
+    W = o1 - o0
+    def put(matkey, s_c, s_len, y_c, y_len, n_c, n_len):      # s = entlang Wand, n = quer (Normale)
+        if axis == "x": mb.box("Openings", matkey, MATS[matkey], s_c, y_c, n_c, s_len, y_len, n_len)
+        else:           mb.box("Openings", matkey, MATS[matkey], n_c, y_c, s_c, n_len, y_len, s_len)
+    if kind == "opening" or W < 0.3:
+        return
+    if y0 <= 0.02:                                              # Tuer: Blatt 90 Grad offen zur Raumseite
+        lh = y1 - 0.02
+        leaves = [(o0, 1, W)] if W <= 1.3 else [(o0, 1, W/2), (o1, -1, W/2)]
+        for s_h, dsg, lw in leaves:
+            put("door", s_h + dsg*0.03, 0.04, base_y + lh/2, lh, at + swing*(thick/2 + lw/2), lw)
+        return
+    # Fenster: Glas mittig, Rahmen ringsum, Sprossen ab ~1.2 m, Fensterbank
+    h = y1 - y0; yc = base_y + (y0 + y1)/2; f = 0.05
+    put("glass", (o0+o1)/2, W, yc, h, at, 0.02)
+    put("frame", (o0+o1)/2, W, base_y + y1 - f/2, f, at, 0.07)
+    put("frame", (o0+o1)/2, W, base_y + y0 + f/2, f, at, 0.07)
+    put("frame", o0 + f/2, f, yc, h, at, 0.07)
+    put("frame", o1 - f/2, f, yc, h, at, 0.07)
+    n = max(0, int(round(W / 0.9)) - 1)
+    for k in range(1, n+1):
+        put("frame", o0 + W*k/(n+1), 0.04, yc, h, at, 0.06)
+    put("sill", (o0+o1)/2, W + 0.08, base_y + y0 - 0.02, 0.04, at, thick + 0.08)
 
 
 def slab(mb, group, matkey, mat, x0, x1, z0, z1, y_top, thick, hole=None):
@@ -142,6 +200,17 @@ def spiral_stair(mb, cx, cz, r_in, r_out, base_y, ff, start=0.0, turn=math.pi*1.
         mb.quad("Stairs","stair",mat, A,D,d,a)   # innen
         mb.quad("Stairs","stair",mat, B,b,c,C)   # aussen
         mb.quad("Stairs","stair",mat, A,a,b,B)   # Setzstufe (Anfang)
+    # Spindel in der Mitte
+    prism(mb, "Stairs", "stair", mat, cx, cz, r_in*0.85, base_y - 0.02, base_y + ff, 14)
+    # Handlauf als Spirale aussen + Staebe auf jeder Stufe
+    rr = r_out - 0.04; rail = MATS["rail"]; pts = []
+    for k in range(steps):
+        a = start + (k+0.5)*(turn/steps); yt = base_y + (k+1)*riser
+        x_, z_ = cx + rr*math.cos(a), cz + rr*math.sin(a)
+        mb.box("Stairs", "rail", rail, x_, yt + 0.45, z_, 0.022, 0.90, 0.022)
+        pts.append((x_, yt + 0.90, z_))
+    for p0, p1 in zip(pts, pts[1:]):
+        beam_seg(mb, "Stairs", "rail", rail, p0, p1, 0.045, 0.045)
 
 
 def spiral_stair_in_rect(mb, ox, oz, rect, base_y, ff):
@@ -235,10 +304,10 @@ def build(spec):
             start = ox if side in ("S", "N") else oz
             return [{**o, "from": start+o["from"], "to": start+o["to"]} for o in (lst or [])]
         mat = MATS["shell"]
-        wall(mb,"Shell","shell",mat,"x", oz+te/2,     ox, ox+fw, y0, h, te, shift("S", exo.get("S")))
-        wall(mb,"Shell","shell",mat,"x", oz+fd-te/2,  ox, ox+fw, y0, h, te, shift("N", exo.get("N")))
-        wall(mb,"Shell","shell",mat,"z", ox+te/2,     oz, oz+fd, y0, h, te, shift("W", exo.get("W")))
-        wall(mb,"Shell","shell",mat,"z", ox+fw-te/2,  oz, oz+fd, y0, h, te, shift("E", exo.get("E")))
+        wall(mb,"Shell","shell",mat,"x", oz+te/2,     ox, ox+fw, y0, h, te, shift("S", exo.get("S")),  1)
+        wall(mb,"Shell","shell",mat,"x", oz+fd-te/2,  ox, ox+fw, y0, h, te, shift("N", exo.get("N")), -1)
+        wall(mb,"Shell","shell",mat,"z", ox+te/2,     oz, oz+fd, y0, h, te, shift("W", exo.get("W")),  1)
+        wall(mb,"Shell","shell",mat,"z", ox+fw-te/2,  oz, oz+fd, y0, h, te, shift("E", exo.get("E")), -1)
 
         yb = y0 + st; clear = h - st
         # Innenwaende (aus dem Plan + Treppenhaus/WC-Schacht aus dem Kern)
@@ -249,7 +318,7 @@ def build(spec):
             else:
                 at = ox + p["at"]; fr, to = oz+p["from"], oz+p["to"]
                 ops = [{**o, "from": oz+o["from"], "to": oz+o["to"]} for o in p.get("openings", [])]
-            wall(mb,"Interior","part",MATS["part"], p["axis"], at, fr, to, yb, clear, ti, ops)
+            wall(mb,"Interior","part",MATS["part"], p["axis"], at, fr, to, yb, clear, ti, ops, p.get("swing", 1))
         # Raum-Pads
         for ri, r in enumerate(plan.get("rooms", [])):
             mk = "room:"+r["id"]
@@ -263,6 +332,10 @@ def build(spec):
             elif f.get("type") == "ceiling":
                 mb.box("Slabs","slab",MATS["slab"],
                        ox+f["x"]+f["w"]/2, yb+clear-st/2+st, oz+f["z"]+f["d"]/2, f["w"], st, f["d"])
+            elif f.get("style") == "counter":   # Theke/Kuechenzeile: Korpus + Abdeckplatte
+                fh = f.get("h", 0.90); cx_, cz_ = ox+f["x"]+f["w"]/2, oz+f["z"]+f["d"]/2
+                mb.box("Features","cbase",MATS["cbase"], cx_, yb+(fh-0.04)/2, cz_, max(0.05, f["w"]-0.06), fh-0.04, max(0.05, f["d"]-0.06))
+                mb.box("Features","ctop", MATS["ctop"],  cx_, yb+fh-0.02,     cz_, f["w"]+0.03, 0.04, f["d"]+0.03)
             else:  # appliance
                 fh = f.get("h", 0.85)
                 mb.box("Features","appli",MATS["appli"],
@@ -413,92 +486,197 @@ def preview(mb, out_png, dims):
     print("  Vorschau:               %s" % out_png)
 
 def plan_png(spec, level_name, out_png, rot180=False):
-    """2D-Grundriss eines Geschosses von oben (zum Abgleich mit der Handskizze)."""
+    """2D-Grundriss im Stil eines Architekturplans: geschnittene Waende schwarz,
+    Tueren mit Aufschlag, Fenster, Raeume mit m2, Moebel/Sanitaer, Massstab, Plankopf."""
     import matplotlib; matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    from matplotlib.patches import Rectangle
+    from matplotlib.patches import Rectangle, Circle, Arc, Ellipse, FancyBboxPatch
     b = spec["building"]; te = b["wall_exterior_thickness"]; ti = b["wall_interior_thickness"]
     lv = next((l for l in b["levels"] if l["name"].lower() == level_name.lower()), None)
     if lv is None:
         print("  Kein Geschoss '%s'." % level_name); return
     fw, fd = footprint_of(b, lv); plan = lv.get("plan", {})
-    _zx = max([fd] + [r["z"]+r["d"] for r in plan.get("rooms", [])] + [f["z"]+f["d"] for f in plan.get("features", [])])
-    fig, ax = plt.subplots(figsize=(6, 6*_zx/fw if fw else 6), facecolor="white")
-    # Aussenwand (Ring) + Innenraum
-    ax.add_patch(Rectangle((0,0), fw, fd, facecolor="#cfd3da", edgecolor="#333", lw=1.5))
-    ax.add_patch(Rectangle((te,te), fw-2*te, fd-2*te, facecolor="white", edgecolor="none"))
-    # Raeume
-    for r in plan.get("rooms", []):
-        ax.add_patch(Rectangle((r["x"], r["z"]), r["w"], r["d"],
-                     facecolor=(r["color"][0], r["color"][1], r["color"][2], 0.35), edgecolor="none"))
-        ax.text(r["x"]+r["w"]/2, r["z"]+r["d"]/2, r["label"], ha="center", va="center",
-                fontsize=8, color="#222")
-    # Innenwaende (mit Oeffnungen als Luecken)
-    for p in plan.get("partitions", []) + derived_partitions(b, lv):
-        ops = sorted(p.get("openings", []), key=lambda o: o["from"])
-        cur = p["from"]; segs = []
+    INK, LINE, SOFT, DIMC, GLASS = "#202227", "#3a3e46", "#7d828c", "#b3261e", "#4f7fb3"
+    rooms = plan.get("rooms", [])
+    feats = [f for f in plan.get("features", []) if f.get("type") != "ceiling"]
+    parts = plan.get("partitions", []) + derived_partitions(b, lv)
+    open_ = plan.get("open_plan")
+    lift = b.get("lift_shaft") if (open_ and plan.get("wc_in_shaft", True)) else None
+
+    zmax = max([fd] + [r["z"]+r["d"] for r in rooms] + [f["z"]+f["d"] for f in feats]
+               + [p["at"] for p in parts if p["axis"] == "x"] + [p["to"] for p in parts if p["axis"] == "z"])
+    x_lo, x_hi, z_lo, z_hi = -1.0, fw + 1.0, -1.45, zmax + 0.45
+    dw, dh = x_hi - x_lo, z_hi - z_lo
+    FW = 7.0; ax_w, ax_h = 0.94, None
+    fig_h = FW * ax_w * dh / dw / 0.86
+    fig = plt.figure(figsize=(FW, fig_h), facecolor="white")
+    ax = fig.add_axes([0.03, 0.02, ax_w, 0.86])
+    ax.set_xlim(x_lo, x_hi); ax.set_ylim(z_lo, z_hi); ax.set_aspect("equal"); ax.axis("off")
+
+    def P(axis, s, n):          # Laufkoordinate s + Normalkoordinate n -> (x, z)
+        return (s, n) if axis == "x" else (n, s)
+
+    # ---------- Raeume (Flaechen) ----------
+    for r in rooms:
+        c = r["color"]; rid = r["id"]
+        hatch = "////" if rid.startswith("nachbar") else (".." if rid.startswith("outdoor") else None)
+        ax.add_patch(Rectangle((r["x"], r["z"]), r["w"], r["d"], facecolor=(c[0], c[1], c[2], 0.42),
+                     edgecolor=(0.3, 0.3, 0.35, 0.35) if hatch else "none", hatch=hatch, lw=0, zorder=1))
+    if lift:
+        c = lift.get("color", [0.40, 0.80, 0.86])
+        ax.add_patch(Rectangle((lift["x"], lift["z"]), lift["w"], lift["d"], facecolor=(c[0], c[1], c[2], 0.42), lw=0, zorder=1))
+
+    # ---------- Oeffnungen ----------
+    def opening(axis, at, o0, o1, thick, o, swing):
+        W = o1 - o0
+        if o.get("kind") == "opening" or W < 0.3:
+            return
+        if o.get("y0", 0) <= 0.02:                                   # Tuer
+            face = at + swing*thick/2
+            for s_h, dsg, lw in ([(o0, 1, W)] if W <= 1.3 else [(o0, 1, W/2), (o1, -1, W/2)]):
+                hx, hz = P(axis, s_h, face); tx, tz = P(axis, s_h, face + swing*lw)
+                jx, jz = P(axis, s_h + dsg*lw, face)
+                ax.plot([hx, tx], [hz, tz], color=LINE, lw=1.2, solid_capstyle="butt", zorder=6)
+                a1 = math.degrees(math.atan2(tz-hz, tx-hx)) % 360; a2 = math.degrees(math.atan2(jz-hz, jx-hx)) % 360
+                lo, hi = sorted((a1, a2))
+                if hi - lo > 180: lo, hi = hi, lo + 360
+                ax.add_patch(Arc((hx, hz), 2*lw, 2*lw, theta1=lo, theta2=hi, color=LINE, lw=0.6, ls=(0, (3, 2)), zorder=6))
+        else:                                                        # Fenster
+            x0, z0 = P(axis, o0, at - thick/2)
+            ax.add_patch(Rectangle((x0, z0), *( (W, thick) if axis == "x" else (thick, W) ),
+                         facecolor="white", edgecolor=INK, lw=0.7, zorder=5))
+            for f_ in (-0.14, 0.14):
+                (ax_, az_), (bx_, bz_) = P(axis, o0, at + f_*thick), P(axis, o1, at + f_*thick)
+                ax.plot([ax_, bx_], [az_, bz_], color=GLASS, lw=0.8, zorder=6)
+
+    def run(axis, at, s0, s1, thick, ops, swing):
+        ops = sorted([o for o in (ops or []) if o["to"] > s0 and o["from"] < s1], key=lambda o: o["from"])
+        def rect(a, c_):
+            if c_ - a <= 1e-6: return
+            x0, z0 = P(axis, a, at - thick/2)
+            ax.add_patch(Rectangle((x0, z0), *((c_-a, thick) if axis == "x" else (thick, c_-a)),
+                         facecolor=INK, edgecolor="none", zorder=5))
+        cur = s0
         for o in ops:
-            if o["from"] > cur: segs.append((cur, o["from"]))
-            cur = o["to"]
-        segs.append((cur, p["to"]))
-        for a, c in segs:
-            if p["axis"] == "z": ax.add_patch(Rectangle((p["at"]-ti/2, a), ti, c-a, facecolor="#444"))
-            else:                ax.add_patch(Rectangle((a, p["at"]-ti/2), c-a, ti, facecolor="#444"))
-    # Features
-    for f in plan.get("features", []):
-        if f.get("type") == "ceiling":
-            continue
-        col = "#555" if f.get("type") == "column" else "#9aa0ab"
-        ax.add_patch(Rectangle((f["x"], f["z"]), f["w"], f["d"], facecolor=col, edgecolor="#222", lw=0.6))
-        ax.text(f["x"]+f["w"]/2, f["z"]+f["d"]+0.08, f["label"], ha="center", va="bottom", fontsize=6, color="#444")
-    # Offener Grundriss: Liftschacht (WC/Bad) + Deckenstuetzen
-    if plan.get("open_plan"):
-        sh = b.get("lift_shaft")
-        if sh and plan.get("wc_in_shaft", True):
-            sc = sh.get("color", [0.40, 0.80, 0.86])
-            ax.add_patch(Rectangle((sh["x"], sh["z"]), sh["w"], sh["d"],
-                         facecolor=(sc[0], sc[1], sc[2], 0.55), edgecolor="#333", lw=1.2))
-            ax.text(sh["x"]+sh["w"]/2, sh["z"]+sh["d"]/2, "WC/Bad\n(Liftschacht)",
-                    ha="center", va="center", fontsize=6, color="#133")
-        for c in b.get("columns", []):
-            cw, cd = c.get("w", 0.30), c.get("d", 0.30)
-            ax.add_patch(Rectangle((c["x"], c["z"]), cw, cd, facecolor="#555", edgecolor="#222", lw=0.6))
-    # Treppe (Wendeltreppe als Kreis + Spindel, sonst Rechteck)
-    s = b.get("stair_core") if (plan.get("open_plan") and b.get("stair_core")) else plan.get("stair")
-    if s:
-        if s.get("type") == "spiral":
-            from matplotlib.patches import Circle
-            cx, cz = s["x"]+s["w"]/2, s["z"]+s["d"]/2; rr = min(s["w"], s["d"])/2
-            ax.add_patch(Circle((cx, cz), rr, facecolor="none", edgecolor="#333", lw=1.0))
-            ax.add_patch(Circle((cx, cz), rr*0.18, facecolor="#333", edgecolor="none"))
-            for a in [i*math.pi/6 for i in range(12)]:
-                ax.plot([cx+rr*0.18*math.cos(a), cx+rr*math.cos(a)],
-                        [cz+rr*0.18*math.sin(a), cz+rr*math.sin(a)], color="#333", lw=0.4)
-            ax.text(cx, cz-rr-0.12, "Wendeltreppe", ha="center", va="top", fontsize=6, color="#333")
+            o0, o1 = max(s0, o["from"]), min(s1, o["to"])
+            rect(cur, o0); opening(axis, at, o0, o1, thick, o, swing); cur = o1
+        rect(cur, s1)
+
+    if "plan" in lv:
+        exo = defaultdict(list)
+        for o in plan.get("ext_openings", []): exo[o["side"]].append(o)
+    else:
+        win = [{"from": fd*0.30, "to": fd*0.70, "y0": 0.9, "y1": 2.1}]; exo = {"E": win, "W": win}
+    run("x", te/2,      0, fw, te, exo.get("S"),  1)
+    run("x", fd - te/2, 0, fw, te, exo.get("N"), -1)
+    run("z", te/2,      0, fd, te, exo.get("W"),  1)
+    run("z", fw - te/2, 0, fd, te, exo.get("E"), -1)
+    for p in parts:
+        run(p["axis"], p["at"], p["from"], p["to"], ti, p.get("openings", []), p.get("swing", 1))
+
+    # ---------- Moebel, Geraete, Stuetzen ----------
+    def small(x, z, t, **kw):
+        kw.setdefault("va", "center")
+        ax.text(x, z, t, ha="center", fontsize=5.5, color=SOFT, zorder=7, **kw)
+    for f in feats:
+        x, z, w, d = f["x"], f["z"], f["w"], f["d"]
+        if f.get("type") == "column":
+            ax.add_patch(Rectangle((x, z), w, d, facecolor=INK, edgecolor="none", zorder=5))
+        elif f.get("style") == "counter":
+            ax.add_patch(Rectangle((x, z), w, d, facecolor="#dcc6a6", edgecolor="#6b4f33", lw=0.9, zorder=3))
+            if f.get("label") not in {r["label"] for r in rooms}:      # kein Doppel-Label (z.B. DJ-Booth)
+                small(x + w/2, z + d/2, f.get("label", ""), rotation=90 if d > w*1.6 else 0)
         else:
-            ax.add_patch(Rectangle((s["x"], s["z"]), s["w"], s["d"], facecolor="none",
-                         edgecolor="#333", lw=1.0, hatch="///"))
-            ax.text(s["x"]+s["w"]/2, s["z"]+s["d"]/2, s.get("label","Treppe"), ha="center", va="center",
-                    fontsize=6, color="#333", rotation=90)
-    # Masslinien (innen)
-    iw, idp = fw-2*te, fd-2*te
-    ax.annotate("", (te, -0.25), (fw-te, -0.25), arrowprops=dict(arrowstyle="<->", color="#c00"))
-    ax.text(fw/2, -0.45, "%.0f" % (iw*100), ha="center", color="#c00", fontsize=9)
-    ax.annotate("", (-0.25, te), (-0.25, fd-te), arrowprops=dict(arrowstyle="<->", color="#c00"))
-    ax.text(-0.5, fd/2, "%.0f" % (idp*100), va="center", ha="center", color="#c00", fontsize=9, rotation=90)
-    ext = [fd] + [r["z"]+r["d"] for r in plan.get("rooms", [])] + [f["z"]+f["d"] for f in plan.get("features", [])]
-    ext += [p_["to"] for p_ in plan.get("partitions", []) if p_["axis"] == "z"] + [p_["at"] for p_ in plan.get("partitions", []) if p_["axis"] == "x"]
-    zmax = max(ext)
-    ax.set_xlim(-0.8, fw+0.3); ax.set_ylim(-0.8, zmax+0.3); ax.set_aspect("equal")
-    # Nordpfeil (Norden = Outdoor-Seite, +z)
-    nx, nz = fw + 0.05, fd - 0.2
-    ax.annotate("", (nx, nz), (nx, nz - 0.6), arrowprops=dict(arrowstyle="-|>", color="#333", lw=1.2))
-    ax.text(nx, nz + 0.08, "N", ha="center", va="bottom", fontsize=9, fontweight="bold", color="#333")
+            ax.add_patch(Rectangle((x, z), w, d, facecolor="white", edgecolor=LINE, lw=0.8, zorder=3))
+            if any(k in f.get("label", "") for k in ("Wasch", "Tumbler")):
+                ax.add_patch(Circle((x + w/2, z + d/2), min(w, d)*0.32, facecolor="none", edgecolor=LINE, lw=0.7, zorder=4))
+            small(x + w/2, z - 0.09, f.get("label", ""), va="top")
+    if open_:
+        for c in b.get("columns", []):
+            ax.add_patch(Rectangle((c["x"], c["z"]), c.get("w", 0.30), c.get("d", 0.30), facecolor=INK, zorder=5))
+
+    # ---------- Sanitaer-Symbole ----------
+    def toilet(cx, z_wall, facing=1):
+        ax.add_patch(Rectangle((cx-0.19, z_wall), 0.38, 0.16*facing, facecolor="white", edgecolor=LINE, lw=0.7, zorder=4))
+        ax.add_patch(Ellipse((cx, z_wall + facing*0.40), 0.36, 0.48, facecolor="white", edgecolor=LINE, lw=0.7, zorder=4))
+    for r in rooms:
+        if r["id"].startswith("wc"):
+            toilet(r["x"] + r["w"]/2, r["z"])
+    if lift:
+        x, z, w, d = lift["x"], lift["z"], lift["w"], lift["d"]
+        ax.add_patch(FancyBboxPatch((x + w - 0.74, z + 0.06), 0.66, d - 0.12, boxstyle="round,pad=0,rounding_size=0.12",
+                     facecolor="white", edgecolor=LINE, lw=0.7, zorder=4))                        # Wanne
+        toilet(x + 0.38, z)
+        ax.add_patch(Ellipse((x + 0.38, z + d - 0.18), 0.40, 0.26, facecolor="white", edgecolor=LINE, lw=0.7, zorder=4))  # Lavabo
+        ax.text(x + w/2, z + d/2, "WC/Bad", ha="center", va="center", fontsize=6.5, color="#1d4b55",
+                fontweight="bold", zorder=7)
+
+    # ---------- Wendeltreppe ----------
+    s = b.get("stair_core") if (open_ and b.get("stair_core")) else plan.get("stair")
+    if s:
+        cx, cz = s["x"] + s["w"]/2, s["z"] + s["d"]/2; rr = min(s["w"], s["d"])/2*0.96
+        ax.add_patch(Circle((cx, cz), rr, facecolor="#f2f3f5", edgecolor=INK, lw=1.0, zorder=3))
+        for k in range(14):
+            a = 2*math.pi*k/14
+            ax.plot([cx + rr*0.2*math.cos(a), cx + rr*math.cos(a)], [cz + rr*0.2*math.sin(a), cz + rr*math.sin(a)],
+                    color=LINE, lw=0.5, zorder=4)
+        ax.add_patch(Circle((cx, cz), rr*0.17, facecolor=INK, zorder=5))
+        pts = [(cx + rr*0.62*math.cos(math.radians(t)), cz + rr*0.62*math.sin(math.radians(t))) for t in range(-60, 200, 10)]
+        ax.plot([p_[0] for p_ in pts[:-1]], [p_[1] for p_ in pts[:-1]], color=DIMC, lw=0.9, zorder=6)
+        ax.annotate("", pts[-1], pts[-2], arrowprops=dict(arrowstyle="-|>", color=DIMC, lw=0.9, mutation_scale=8), zorder=6)
+        ax.text(cx, cz - rr*0.45, "auf", ha="center", va="center", fontsize=6, color=DIMC, zorder=7)
+
+    # ---------- Raumbeschriftung mit Flaeche ----------
+    for r in rooms:
+        area = r["w"] * r["d"]; big = r["w"] > 1.4 and r["d"] > 0.9
+        lx, lz = r.get("label_x", r["x"] + r["w"]/2), r.get("label_z", r["z"] + r["d"]/2)
+        if r["id"].startswith("wc"): lz = r["z"] + r["d"] - 0.25
+        ax.text(lx, lz + (0.11 if big else 0), r["label"], ha="center", va="center", fontsize=7.5 if big else 6.2,
+                color="#1f2125", fontweight="bold", zorder=7)
+        if big:
+            ax.text(lx, lz - 0.14, "%.1f m²" % area, ha="center", va="center", fontsize=6.2, color=SOFT, zorder=7)
+
+    # ---------- Masse (Architektenstil: Schraegstriche) ----------
+    def dim(a, c_, pos, axis, text):
+        if axis == "x":
+            ax.plot([a, c_], [pos, pos], color=DIMC, lw=0.7)
+            for x_ in (a, c_):
+                ax.plot([x_ - 0.07, x_ + 0.07], [pos - 0.07, pos + 0.07], color=DIMC, lw=1.0)
+                ax.plot([x_, x_], [pos - 0.12, te if pos < 0 else pos], color=DIMC, lw=0.35)
+            ax.text((a + c_)/2, pos - 0.16, text, ha="center", va="top", fontsize=8, color=DIMC)
+        else:
+            ax.plot([pos, pos], [a, c_], color=DIMC, lw=0.7)
+            for z_ in (a, c_):
+                ax.plot([pos - 0.07, pos + 0.07], [z_ - 0.07, z_ + 0.07], color=DIMC, lw=1.0)
+                ax.plot([pos - 0.12, te], [z_, z_], color=DIMC, lw=0.35)
+            ax.text(pos - 0.16, (a + c_)/2, text, ha="right", va="center", fontsize=8, color=DIMC, rotation=90)
+    iw, idp = fw - 2*te, fd - 2*te
+    dim(te, fw - te, -0.42, "x", "%.0f" % (iw*100))
+    dim(te, fd - te, -0.42, "z", "%.0f" % (idp*100))
+
+    # ---------- Massstab + Nordpfeil ----------
+    sx, sz = fw - 3.0 + 0.0, -1.18
+    for k in range(3):
+        ax.add_patch(Rectangle((sx + k, sz), 1.0, 0.09, facecolor=INK if k % 2 == 0 else "white", edgecolor=INK, lw=0.6))
+        ax.text(sx + k, sz - 0.06, str(k), ha="center", va="top", fontsize=6.5, color=LINE)
+    ax.text(sx + 3, sz - 0.06, "3 m", ha="center", va="top", fontsize=6.5, color=LINE)
+    nx, nz = fw + 0.55, zmax - 0.35
+    ax.add_patch(Circle((nx, nz), 0.28, facecolor="white", edgecolor=INK, lw=0.8))
+    ax.annotate("", (nx, nz + 0.26), (nx, nz - 0.26), arrowprops=dict(arrowstyle="-|>", color=INK, lw=1.0, mutation_scale=9))
+    ax.text(nx, nz + 0.33, "N", ha="center", va="bottom", fontsize=8, fontweight="bold", color=INK)
+
     if rot180:
         ax.invert_xaxis(); ax.invert_yaxis()
-    ax.set_title("%s  %s  (innen %.2f x %.2f m)%s" % (lv["name"], lv.get("role",""), iw, idp,
-                 "\n180 Grad gedreht - wie deine Skizze" if rot180 else ""), fontsize=10)
-    ax.axis("off"); fig.tight_layout(); fig.savefig(out_png, dpi=120, facecolor="white")
+
+    # ---------- Plankopf ----------
+    meta = spec.get("meta", {})
+    fig.text(0.035, 0.965, "%s  %s" % (lv["name"], lv.get("role", "")), fontsize=13, fontweight="bold",
+             color="#1f2125", va="top")
+    fig.text(0.035, 0.925, "Haus Arbeitsmodell · Rev %s · %s · innen %.2f × %.2f m · Masse in cm%s"
+             % (meta.get("revision", "?"), meta.get("date", ""), iw, idp,
+                " · 180° gedreht (wie deine Skizze)" if rot180 else ""), fontsize=7.5, color=SOFT, va="top")
+    fig.savefig(out_png, dpi=150, facecolor="white")
+    plt.close(fig)
     print("  Grundriss %-4s ->      %s" % (lv["name"], out_png))
 
 

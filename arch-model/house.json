@@ -142,7 +142,7 @@
           "_coords": "lokal 0..6.80 / 0..7.60",
           "rooms": [
             {"id": "club", "label": "Club", "color": [0.62, 0.42, 0.8], "x": 0.3, "z": 1.95, "w": 6.2, "d": 5.35},
-            {"id": "gang", "label": "Gang / Keller", "color": [0.72, 0.7, 0.8], "x": 2.85, "z": 0.3, "w": 3.65, "d": 1.65},
+            {"id": "gang", "label": "Gang / Keller", "color": [0.72, 0.7, 0.8], "x": 2.85, "z": 0.3, "w": 3.65, "d": 1.65, "label_x": 3.92},
             {
               "id": "outdoor",
               "label": "Outdoor",
@@ -169,7 +169,8 @@
               "w": 2.06,
               "d": 0.55,
               "h": 1.1,
-              "_note": "oberer Arm, ab Westwand"
+              "_note": "oberer Arm, ab Westwand",
+              "style": "counter"
             },
             {
               "id": "bar_leg",
@@ -180,7 +181,8 @@
               "w": 0.53,
               "d": 2.11,
               "h": 1.1,
-              "_note": "Bein auf der Ostseite, nach Sueden"
+              "_note": "Bein auf der Ostseite, nach Sueden",
+              "style": "counter"
             },
             {
               "id": "backbar",
@@ -191,7 +193,8 @@
               "w": 0.45,
               "d": 2.35,
               "h": 1.0,
-              "_note": "Rueckbuffet an der Westwand"
+              "_note": "Rueckbuffet an der Westwand",
+              "style": "counter"
             },
             {
               "id": "booth",
@@ -203,7 +206,8 @@
               "d": 0.7,
               "h": 1.0,
               "_conf": "estimate",
-              "_note": "DJ-Pult hinten in der Nische"
+              "_note": "DJ-Pult hinten in der Nische",
+              "style": "counter"
             },
             {"id": "booth_decke", "label": "Decke Nische", "type": "ceiling", "x": 4.0, "z": 7.6, "w": 2.8, "d": 1.2}
           ],
@@ -274,7 +278,20 @@
           "beam_ceiling": true,
           "_coords": "lokal 0..6.80 / 0..7.60",
           "rooms": [{"id": "office", "label": "Office / Raedli", "color": [0.36, 0.56, 0.86], "x": 0.3, "z": 0.3, "w": 6.2, "d": 7.0}],
-          "features": [{"id": "kueche_og1", "label": "Kueche", "type": "appliance", "x": 2.95, "z": 0.3, "w": 1.8, "d": 0.6, "h": 0.9, "_conf": "estimate"}],
+          "features": [
+            {
+              "id": "kueche_og1",
+              "label": "Kueche",
+              "type": "appliance",
+              "x": 2.95,
+              "z": 0.3,
+              "w": 1.8,
+              "d": 0.6,
+              "h": 0.9,
+              "_conf": "estimate",
+              "style": "counter"
+            }
+          ],
           "ext_openings": [
             {"id": "og1_fenster_e", "side": "E", "from": 1.5, "to": 6.0, "y0": 0.9, "y1": 2.3, "kind": "window"},
             {"id": "og1_fenster_w", "side": "W", "from": 1.5, "to": 6.0, "y0": 0.9, "y1": 2.3, "kind": "window"}
@@ -292,7 +309,20 @@
           "beam_ceiling": true,
           "_coords": "lokal 0..6.80 / 0..7.60",
           "rooms": [{"id": "wohnung", "label": "Wohnung", "color": [0.52, 0.8, 0.62], "x": 0.3, "z": 0.3, "w": 6.2, "d": 7.0}],
-          "features": [{"id": "kueche_og2", "label": "Kueche", "type": "appliance", "x": 2.95, "z": 0.3, "w": 2.0, "d": 0.6, "h": 0.9, "_conf": "estimate"}],
+          "features": [
+            {
+              "id": "kueche_og2",
+              "label": "Kueche",
+              "type": "appliance",
+              "x": 2.95,
+              "z": 0.3,
+              "w": 2.0,
+              "d": 0.6,
+              "h": 0.9,
+              "_conf": "estimate",
+              "style": "counter"
+            }
+          ],
           "ext_openings": [
             {"id": "og2_fenster_e", "side": "E", "from": 1.5, "to": 6.0, "y0": 0.9, "y1": 2.3, "kind": "window"},
             {"id": "og2_fenster_w", "side": "W", "from": 1.5, "to": 6.0, "y0": 0.9, "y1": 2.3, "kind": "window"}

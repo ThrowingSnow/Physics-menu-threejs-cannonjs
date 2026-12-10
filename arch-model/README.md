@@ -78,12 +78,19 @@ Ohne Skript geht auch `Datei ▸ Import ▸ glTF 2.0` → `house.glb` (Meter, Z 
 
 ## WebGL-Viewer starten
 
-Ein lokaler Server ist nötig (ein `.glb` lädt nicht über `file://`):
+Ein lokaler Server ist nötig (ein `.glb` lädt nicht über `file://`). Am einfachsten:
+
+```bash
+python3 arch-model/serve.py        # startet im richtigen Ordner, öffnet den Browser
+# -> http://localhost:8000/viewer/   (anderer Port: python3 arch-model/serve.py 8080)
+```
+
+Von Hand geht auch – wichtig ist, den Server **im Ordner `arch-model`** zu starten,
+sonst gibt `/viewer/` einen 404:
 
 ```bash
 cd arch-model
 python3 -m http.server 8000
-# dann im Browser:  http://localhost:8000/viewer/
 ```
 
 **Steuerung:** Ziehen = drehen · Scroll = zoomen · Rechts-Ziehen = schieben

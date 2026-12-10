@@ -119,6 +119,14 @@ holt alles zurück. Die Fenster sind aufklappbar; am Handy starten sie zugeklapp
 Im GLB ist das Modell als Baum **Stockwerk → Bauteil** aufgebaut (z. B. `EG/Shell`),
 in Blender erscheinen die Etagen also als eigene Gruppen im Outliner.
 
+**Möbel & Objekte**: schwebendes Fenster mit allen Objekten (Bar, Backbar, DJ-Booth,
+Küchen, Waschmaschine, Tumbler, WC/Bad, Stützen, Wendeltreppe) nach Stockwerk, mit Suche.
+Antippen → Objekt leuchtet blau, Kamera fährt hin, Masse B × T × H werden angezeigt;
+Auge = einzeln aus-/einblenden. Im 3D ein Objekt antippen wählt es ebenfalls aus,
+`Esc` hebt die Auswahl auf. Am Desktop lässt sich das Fenster an der Titelleiste
+verschieben (Position wird gemerkt), am Handy öffnet es als Leiste von unten.
+Jedes Objekt ist dafür im GLB ein eigenes Teil (`EG/Features#bar_arm`).
+
 Bauteile im GLB: Türen mit Türblatt (offen zur Raumseite), Fenster mit Glas,
 Rahmen, Sprossen und Fensterbank, Wendeltreppe mit Spindel, Handlauf und
 Stäben, Theken (`"style": "counter"`) mit Holzplatte auf dunklem Korpus.

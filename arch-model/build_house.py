@@ -186,7 +186,7 @@ def stair_steps(mb, x0, x1, z0, z1, base_y, floor_to_floor, direction="+z", step
         mb.box("Stairs","stair",mat,(x0+x1)/2, base_y+h/2, zc, (x1-x0), h, tread)
 
 
-def spiral_stair(mb, cx, cz, r_in, r_out, base_y, ff, start=0.0, turn=math.pi*1.6, steps=14):
+def spiral_stair(mb, cx, cz, r_in, r_out, base_y, ff, start=0.0, turn=math.pi*1.6, steps=14, group="Stairs"):
     """Wendeltreppe: Trittstufen als Keile um einen zentralen Schacht."""
     mat = MATS["stair"]; riser = ff/steps; thick = max(0.05, riser*0.55)
     def P(r, a, y): return (cx + r*math.cos(a), y, cz + r*math.sin(a))
@@ -195,31 +195,31 @@ def spiral_stair(mb, cx, cz, r_in, r_out, base_y, ff, start=0.0, turn=math.pi*1.
         yt = base_y + (k+1)*riser; yb2 = yt - thick
         A=P(r_in,a0,yt); B=P(r_out,a0,yt); C=P(r_out,a1,yt); D=P(r_in,a1,yt)
         a=P(r_in,a0,yb2); b=P(r_out,a0,yb2); c=P(r_out,a1,yb2); d=P(r_in,a1,yb2)
-        mb.quad("Stairs","stair",mat, A,B,C,D)   # Trittflaeche
-        mb.quad("Stairs","stair",mat, d,c,b,a)   # Unterseite
-        mb.quad("Stairs","stair",mat, A,D,d,a)   # innen
-        mb.quad("Stairs","stair",mat, B,b,c,C)   # aussen
-        mb.quad("Stairs","stair",mat, A,a,b,B)   # Setzstufe (Anfang)
+        mb.quad(group,"stair",mat, A,B,C,D)   # Trittflaeche
+        mb.quad(group,"stair",mat, d,c,b,a)   # Unterseite
+        mb.quad(group,"stair",mat, A,D,d,a)   # innen
+        mb.quad(group,"stair",mat, B,b,c,C)   # aussen
+        mb.quad(group,"stair",mat, A,a,b,B)   # Setzstufe (Anfang)
     # Spindel in der Mitte
-    prism(mb, "Stairs", "stair", mat, cx, cz, r_in*0.85, base_y - 0.02, base_y + ff, 14)
+    prism(mb, group, "stair", mat, cx, cz, r_in*0.85, base_y - 0.02, base_y + ff, 14)
     # Handlauf als Spirale aussen + Staebe auf jeder Stufe
     rr = r_out - 0.04; rail = MATS["rail"]; pts = []
     for k in range(steps):
         a = start + (k+0.5)*(turn/steps); yt = base_y + (k+1)*riser
         x_, z_ = cx + rr*math.cos(a), cz + rr*math.sin(a)
-        mb.box("Stairs", "rail", rail, x_, yt + 0.45, z_, 0.022, 0.90, 0.022)
+        mb.box(group, "rail", rail, x_, yt + 0.45, z_, 0.022, 0.90, 0.022)
         pts.append((x_, yt + 0.90, z_))
     for p0, p1 in zip(pts, pts[1:]):
-        beam_seg(mb, "Stairs", "rail", rail, p0, p1, 0.045, 0.045)
+        beam_seg(mb, group, "rail", rail, p0, p1, 0.045, 0.045)
 
 
-def spiral_stair_in_rect(mb, ox, oz, rect, base_y, ff):
+def spiral_stair_in_rect(mb, ox, oz, rect, base_y, ff, group="Stairs"):
     """Wendeltreppe passend in das (lokale) Treppen-Rechteck."""
     cx = ox + rect["x"] + rect["w"]/2; cz = oz + rect["z"] + rect["d"]/2
     r_out = min(rect["w"], rect["d"])/2 * 0.96
     spiral_stair(mb, cx, cz, r_out*0.18, r_out, base_y, ff,
                  start=float(rect.get("start_angle", 0.0)),
-                 turn=math.pi*float(rect.get("turns", 0.8))*2)
+                 turn=math.pi*float(rect.get("turns", 0.8))*2, group=group)
 
 
 def derived_partitions(b, lv):
@@ -326,28 +326,29 @@ def build(spec):
                    ox+r["x"]+r["w"]/2, yb+0.02+0.004*ri, oz+r["z"]+r["d"]/2, r["w"], 0.04, r["d"])
         # Features (Stuetzen, Geraete)
         for f in plan.get("features", []):
+            gname = "Features#" + f["id"]          # eigenes Teil pro Objekt (Auswahl im Viewer)
             if f.get("type") == "column":
-                mb.box("Features","column",MATS["column"],
+                mb.box(gname,"column",MATS["column"],
                        ox+f["x"]+f["w"]/2, yb+clear/2, oz+f["z"]+f["d"]/2, f["w"], clear, f["d"])
             elif f.get("type") == "ceiling":
                 mb.box("Slabs","slab",MATS["slab"],
                        ox+f["x"]+f["w"]/2, yb+clear-st/2+st, oz+f["z"]+f["d"]/2, f["w"], st, f["d"])
             elif f.get("style") == "counter":   # Theke/Kuechenzeile: Korpus + Abdeckplatte
                 fh = f.get("h", 0.90); cx_, cz_ = ox+f["x"]+f["w"]/2, oz+f["z"]+f["d"]/2
-                mb.box("Features","cbase",MATS["cbase"], cx_, yb+(fh-0.04)/2, cz_, max(0.05, f["w"]-0.06), fh-0.04, max(0.05, f["d"]-0.06))
-                mb.box("Features","ctop", MATS["ctop"],  cx_, yb+fh-0.02,     cz_, f["w"]+0.03, 0.04, f["d"]+0.03)
+                mb.box(gname,"cbase",MATS["cbase"], cx_, yb+(fh-0.04)/2, cz_, max(0.05, f["w"]-0.06), fh-0.04, max(0.05, f["d"]-0.06))
+                mb.box(gname,"ctop", MATS["ctop"],  cx_, yb+fh-0.02,     cz_, f["w"]+0.03, 0.04, f["d"]+0.03)
             else:  # appliance
                 fh = f.get("h", 0.85)
-                mb.box("Features","appli",MATS["appli"],
+                mb.box(gname,"appli",MATS["appli"],
                        ox+f["x"]+f["w"]/2, yb+fh/2, oz+f["z"]+f["d"]/2, f["w"], fh, f["d"])
         # Offener Grundriss: WC/Bad im alten Liftschacht + Deckenstuetzen (Pfeiler)
         if plan.get("open_plan"):
             if lift and plan.get("wc_in_shaft", True):
-                mb.box("RoomPads", "room:wc", room_material(lift.get("color", [0.40, 0.80, 0.86])),
+                mb.box("RoomPads#bad", "room:wc", room_material(lift.get("color", [0.40, 0.80, 0.86])),
                        ox+lift["x"]+lift["w"]/2, yb+0.06, oz+lift["z"]+lift["d"]/2, lift["w"], 0.04, lift["d"])
-            for c in cols:
+            for k, c in enumerate(cols):
                 cw, cd = c.get("w", 0.30), c.get("d", 0.30)
-                mb.box("Features","column",MATS["column"],
+                mb.box("Features#stuetze%d" % (k+1),"column",MATS["column"],
                        ox+c["x"]+cw/2, yb+clear/2, oz+c["z"]+cd/2, cw, clear, cd)
         # Holzbalkendecke: Balken quer (in X) ueber die Breite, knapp unter der Decke
         if plan.get("beam_ceiling") and beams:
@@ -360,7 +361,7 @@ def build(spec):
         # Wendeltreppe: Kern durch alle Geschosse ausser dem obersten
         sr = stair_rect_of(lv)
         if sr and i < n-1:
-            spiral_stair_in_rect(mb, ox, oz, sr, yb, h)
+            spiral_stair_in_rect(mb, ox, oz, sr, yb, h, "Stairs#treppe")
 
     # ---- Boden-/Deckenplatten (eine je Geschoss + oberste Decke) ----
     for sidx in range(n+1):
@@ -477,7 +478,7 @@ def preview(mb, out_png, dims):
     fig = plt.figure(figsize=(9,9), facecolor="#101216")
     ax = fig.add_subplot(111, projection="3d"); ax.set_facecolor("#101216")
     order = {"Slabs":0,"Shell":1,"Roof":2,"Stairs":3,"Interior":4,"Features":5,"RoomPads":6}
-    for (group, matkey), d in sorted(mb.prims.items(), key=lambda kv: order.get(kv[0][0].split("/")[-1], 9)):
+    for (group, matkey), d in sorted(mb.prims.items(), key=lambda kv: order.get(kv[0][0].split("/")[-1].split("#")[0], 9)):
         pos = np.asarray(d["pos"], dtype=np.float32).reshape(-1,3,3)
         tris = pos[:, :, [0,2,1]]                       # Y-up -> matplotlib
         r,g,bl,a = mb.materials[matkey]["rgba"]
@@ -684,6 +685,34 @@ def plan_png(spec, level_name, out_png, rot180=False):
     print("  Grundriss %-4s ->      %s" % (lv["name"], out_png))
 
 
+def object_catalog(spec):
+    """Alle Moebel/Gegenstaende mit Stockwerk, Bezeichnung und Massen - fuer das Objekt-Fenster im Viewer.
+    IDs entsprechen den GLB-Teilen "<Stockwerk>/<Bauteil>#<id>"."""
+    b = spec["building"]; levels = b["levels"]; n = len(levels); st = b["slab_thickness"]
+    lift = b.get("lift_shaft"); out = []
+    for i, lv in enumerate(levels):
+        pl = lv.get("plan", {}); clear = lv["floor_to_floor"] - st; L = lv["name"]
+        for f in pl.get("features", []):
+            if f.get("type") == "ceiling":
+                continue
+            kind = "Stuetze" if f.get("type") == "column" else ("Theke" if f.get("style") == "counter" else "Geraet")
+            h = clear if f.get("type") == "column" else f.get("h", 0.90 if f.get("style") == "counter" else 0.85)
+            out.append({"level": L, "id": f["id"], "comp": "Features", "label": f.get("label", f["id"]), "kind": kind,
+                        "w": f["w"], "d": f["d"], "h": round(h, 2)})
+        if pl.get("open_plan"):
+            if lift and pl.get("wc_in_shaft", True):
+                out.append({"level": L, "id": "bad", "comp": "RoomPads", "label": "WC/Bad (Liftschacht)", "kind": "Sanitaer",
+                            "w": lift["w"], "d": lift["d"], "h": round(clear, 2)})
+            for k, c in enumerate(b.get("columns", [])):
+                out.append({"level": L, "id": "stuetze%d" % (k+1), "comp": "Features", "label": "Stuetze %d" % (k+1),
+                            "kind": "Stuetze", "w": c.get("w", 0.30), "d": c.get("d", 0.30), "h": round(clear, 2)})
+        core = b.get("stair_core") if pl.get("open_plan") else pl.get("stair")
+        if core and i < n - 1:
+            out.append({"level": L, "id": "treppe", "comp": "Stairs", "label": "Wendeltreppe", "kind": "Treppe",
+                        "w": core["w"], "d": core["d"], "h": lv["floor_to_floor"]})
+    return out
+
+
 def _bare(role):
     """'(offen)' -> 'offen', 'Office (Raedli)' bleibt unveraendert."""
     return role[1:-1] if role.startswith("(") and role.endswith(")") else role
@@ -703,6 +732,7 @@ def build_artifact(spec, glb_path, template_path, out_path):
     out = (tpl.replace("__REV__", str(spec["meta"]["revision"]))
               .replace("__DATE__", spec["meta"]["date"])
               .replace("/*__LEGEND__*/ []", json.dumps(leg, ensure_ascii=False))
+              .replace("/*__OBJECTS__*/ []", json.dumps(object_catalog(spec), ensure_ascii=False))
               .replace("/*__LEVELS__*/ []", json.dumps(
                   [{"name": "Dach", "role": ""}] +
                   [{"name": lv["name"], "role": _bare(lv.get("role", ""))} for lv in reversed(spec["building"]["levels"])] +

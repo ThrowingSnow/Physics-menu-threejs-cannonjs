@@ -18,8 +18,9 @@
 
   .panel{position:fixed;background:var(--panel);border:1px solid var(--line);border-radius:10px;
     backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);font-size:12px;line-height:1.5;
-    max-height:calc(100% - 2*var(--gap) - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px) - 60px);
-    display:flex;flex-direction:column;overflow:hidden}
+    --pmax:calc(100vh - 2*var(--gap) - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px) - 60px);
+    max-height:var(--pmax);
+    display:flex;flex-direction:column;overflow:hidden;overflow:clip}
   .ui-hidden .panel{display:none}
   .panel > summary{list-style:none;cursor:pointer;user-select:none;-webkit-user-select:none;
     display:flex;align-items:center;justify-content:space-between;gap:10px;
@@ -29,7 +30,9 @@
   .panel .chev{width:8px;height:8px;border-right:2px solid var(--dim);border-bottom:2px solid var(--dim);
     transform:rotate(45deg) translate(-2px,-2px);transition:transform .15s;flex:none}
   .panel[open] .chev{transform:rotate(-135deg) translate(-2px,-2px)}
-  .panel .body{padding:0 12px 12px;overflow:auto;-webkit-overflow-scrolling:touch;min-height:0}
+  /* <details> gibt seinem Inhalt keine Hoehe vor -> Inhalt selbst begrenzen, damit er scrollt */
+  .panel .body{padding:0 12px 12px;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;
+    min-height:0;max-height:calc(var(--pmax) - 46px)}
 
   #hud{top:calc(var(--gap) + env(safe-area-inset-top,0px));
        left:calc(var(--gap) + env(safe-area-inset-left,0px));width:min(250px, 62vw)}
@@ -71,15 +74,57 @@
     border-radius:20px;min-height:40px;padding:0 16px;cursor:pointer;opacity:.75}
   .ui-hidden #uiBack{display:block}
 
+  /* Moebel & Objekte: schwebendes Fenster (Desktop verschiebbar), Handy = Leiste von unten */
+  #objs{bottom:calc(var(--gap) + 54px + env(safe-area-inset-bottom,0px));
+        left:calc(var(--gap) + env(safe-area-inset-left,0px));width:min(290px, 62vw);
+        --pmax:min(56vh, 520px)}
+  #objs > summary{gap:8px}
+  #objs > summary .lbl{flex:1}
+  #objs .grip{color:var(--dim);font-size:14px;line-height:1;padding:4px 2px}
+  @media (pointer:fine) and (min-width:641px){ #objs > summary{cursor:grab} #objs.dragging > summary{cursor:grabbing} }
+  #objs .cnt{color:var(--dim);font-weight:400;font-size:11px}
+  #objs .body{display:flex;flex-direction:column;gap:8px;padding-top:0}
+  #objs .head{position:sticky;top:0;z-index:2;display:flex;flex-direction:column;gap:8px;
+    background:#12151b;margin:0 -12px;padding:0 12px 6px}
+  #objFilter{font:inherit;font-size:12px;color:var(--fg);background:#14171d;border:1px solid var(--line);
+    border-radius:7px;padding:7px 9px;width:100%;box-sizing:border-box;min-height:34px}
+  #objFilter:focus-visible{outline:2px solid var(--accent);outline-offset:0}
+  #objList .lvl{color:var(--dim);font-size:10px;letter-spacing:.4px;margin:8px 2px 3px}
+  #objList .lvl:first-child{margin-top:0}
+  .orow{display:flex;gap:5px;align-items:stretch}
+  .orow .pick{flex:1;min-width:0;display:flex;justify-content:space-between;gap:8px;align-items:center;
+    font:inherit;font-size:11.5px;color:var(--fg);text-align:left;cursor:pointer;min-height:34px;
+    background:#1a1d24;border:1px solid var(--line);border-radius:7px;padding:5px 9px}
+  .orow .pick .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .orow .pick .s{color:var(--dim);font-size:10px;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .orow .pick[aria-current="true"]{border-color:var(--accent);background:#1b2433}
+  .orow .eye{flex:none;width:34px;font:inherit;font-size:13px;color:var(--fg);cursor:pointer;
+    background:#1a1d24;border:1px solid var(--line);border-radius:7px}
+  .orow .eye[aria-pressed="false"]{color:var(--dim);opacity:.5}
+  .orow button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+  .orow + .orow{margin-top:4px}
+  #objInfo{border:1px solid var(--accent);border-radius:8px;padding:8px 10px;background:#162030}
+  #objInfo .t{font-weight:600;font-size:12.5px}
+  #objInfo .m{color:var(--dim);font-size:11px;margin-top:2px;font-variant-numeric:tabular-nums}
+  #objInfo .row{display:flex;gap:6px;margin-top:8px}
+  #objInfo button{flex:1;font:inherit;font-size:11px;color:var(--fg);background:#1a1d24;border:1px solid var(--line);
+    border-radius:7px;min-height:32px;cursor:pointer}
+  #objEmpty{color:var(--dim);font-size:11px;padding:4px 2px}
+
   .short{display:none}
   @media (max-width:640px){
     :root{--gap:10px}
     .long{display:none} .short{display:inline}
     /* zu = kleiner Chip, auf = volle Breite und obenauf */
     .panel{width:auto}
-    #hud, #tools, #ctrl{width:auto}
+    #hud, #tools, #ctrl, #objs{width:auto}
     .panel > summary{min-height:44px;font-size:13px}
-    #hud[open], #tools[open], #ctrl[open]{width:calc(100vw - 2*var(--gap) - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));z-index:5}
+    #hud[open], #tools[open], #ctrl[open], #objs[open]{width:calc(100vw - 2*var(--gap) - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));z-index:5}
+    /* offene Fenster lassen oben/unten Platz fuers Modell */
+    #hud[open], #tools[open]{--pmax:60vh}
+    #objs[open]{--pmax:46vh}
+    #objs .grip{display:none}
+    #objs{left:auto;right:calc(var(--gap) + env(safe-area-inset-right,0px));bottom:calc(var(--gap) + env(safe-area-inset-bottom,0px))}
     #tools[open] .grid, #tools[open] .levels{grid-template-columns:repeat(3,1fr)}
     #tools button{min-height:40px;font-size:12px}
   }
@@ -147,6 +192,26 @@
   </div>
 </details>
 
+<details id="objs" class="panel" data-key="objs" data-default="closed">
+  <summary>
+    <span class="grip" title="Titelleiste ziehen zum Verschieben" aria-hidden="true">&#10303;</span>
+    <span class="lbl"><span class="long">M&ouml;bel &amp; Objekte</span><span class="short">Objekte</span></span>
+    <span class="cnt" id="objCount"></span><span class="chev" aria-hidden="true"></span>
+  </summary>
+  <div class="body">
+    <div class="head">
+    <div id="objInfo" hidden>
+      <div class="t" id="objTitle"></div>
+      <div class="m" id="objMeta"></div>
+      <div class="row"><button id="objFocus" type="button">Hinfahren</button><button id="objClear" type="button">Auswahl aufheben</button></div>
+    </div>
+    <input id="objFilter" type="search" placeholder="Suchen, z.B. Bar" aria-label="Objekte suchen" autocomplete="off">
+    </div>
+    <div id="objList"></div>
+    <div id="objEmpty" hidden>Nichts gefunden.</div>
+  </div>
+</details>
+
 <button id="uiBack" type="button">UI einblenden</button>
 <div id="loading">lade Modell&hellip;</div>
 
@@ -164,6 +229,8 @@ import { GLTFLoader }    from 'three/addons/loaders/GLTFLoader.js';
 
 const LEGEND = /*__LEGEND__*/ [];
 const LEVELS = /*__LEVELS__*/ [];   // von oben nach unten: {name, role}
+const OBJECTS = /*__OBJECTS__*/ [];  // Moebel/Gegenstaende: {level, id, comp, label, kind, w, d, h}
+const objNodes = {};                 // "EG:bar_arm" -> [Object3D]
 const GLB_B64 = "__GLB_B64__";
 
 (function(){
@@ -231,7 +298,11 @@ new GLTFLoader().parse(b64ToBuf(GLB_B64), '', (gltf) => {
     }
     // GLTFLoader entfernt "/" aus Namen; der Originalname ("EG/Shell") steht in userData.name
     const full = o.userData && o.userData.name ? o.userData.name : o.name;
-    if (full && full.includes('/')) (groups[full.split('/')[1]] ||= []).push(o);
+    if (full && full.includes('/')) {
+      const [lvl, rest] = full.split('/'); const [comp, oid] = rest.split('#');
+      (groups[comp] ||= []).push(o);
+      if (oid) { (objNodes[lvl + ':' + oid] ||= []).push(o); o.traverse(m => { m.userData.objKey = lvl + ':' + oid; }); }
+    }
     else if (full && o.parent === root) levelNodes[full] = o;
   });
   // Kantenlinien (Architekturmodell-Look) + Schatten fuer alle undurchsichtigen Teile
@@ -242,7 +313,7 @@ new GLTFLoader().parse(b64ToBuf(GLB_B64), '', (gltf) => {
     const m = Array.isArray(o.material) ? o.material[0] : o.material;
     const see = m.transparent || m.opacity < 1;
     const own = o.userData.name || '', par = (o.parent && o.parent.userData.name) || '';
-    const comp = (own.includes('/') ? own : par).split('/')[1] || '';
+    const comp = ((own.includes('/') ? own : par).split('/')[1] || '').split('#')[0];
     if (!see) { o.castShadow = comp !== 'RoomPads'; o.receiveShadow = true; }
     if (comp === 'RoomPads') return;                       // Bodenflaechen ohne Linien = ruhiger
     const e = new THREE.LineSegments(new THREE.EdgesGeometry(o.geometry, 25), see ? lineLight : lineDark);
@@ -325,6 +396,7 @@ LEVELS.forEach(l => {
 });
 function setLevel(name, on){
   if (levelNodes[name]) levelNodes[name].visible = on;
+  if (selKey && !on && selKey.startsWith(name + ':')) selectObj(null);
   const b = lvlWrap.querySelector('button[data-level="' + name + '"]');
   if (b) b.setAttribute('aria-pressed', String(on));
 }
@@ -356,7 +428,7 @@ function storeKey(p){ return 'haus.panel.' + (mobileMQ.matches ? 'm.' : 'd.') + 
 function applyPanelDefaults(){
   panels.forEach(p => {
     const saved = store.get(storeKey(p));
-    p.open = saved === null ? !mobileMQ.matches : saved === '1';
+    p.open = saved === null ? (!mobileMQ.matches && p.dataset.default !== 'closed') : saved === '1';
   });
   if (mobileMQ.matches){ let seen=false; panels.forEach(p => { if (p.open){ if (seen) p.open=false; seen=true; } }); }
 }
@@ -368,6 +440,8 @@ panels.forEach(p => p.addEventListener('toggle', () => {
 mobileMQ.addEventListener?.('change', applyPanelDefaults);
 
 addEventListener('keydown', e => {
+  if (e.target.closest && e.target.closest('input, textarea')) return;
+  if (e.key === 'Escape') { selectObj(null); return; }
   const k = e.key.toLowerCase();
   const views = {'1':'front','2':'back','3':'left','4':'right','5':'top','6':'iso'};
   if (views[k]) setView(views[k]);
@@ -377,10 +451,177 @@ addEventListener('keydown', e => {
   if (k==='f') setView('iso');
   if (k==='t') setView('top');
 });
+// ================= Moebel & Objekte =================
+const objList = document.getElementById('objList'), objFilter = document.getElementById('objFilter');
+const objInfo = document.getElementById('objInfo'), objPanel = document.getElementById('objs');
+const HL = new THREE.Color(0x6ea8fe);
+let selKey = null, selBox = null;
+const keyOf = o => o.level + ':' + o.id;
+const objByKey = Object.fromEntries(OBJECTS.map(o => [keyOf(o), o]));
+const fmt = v => (Math.round(v * 100) / 100).toFixed(2);
+document.getElementById('objCount').textContent = OBJECTS.length ? '(' + OBJECTS.length + ')' : '';
+
+function renderObjList(){
+  const q = objFilter.value.trim().toLowerCase(); objList.innerHTML = ''; let shown = 0;
+  LEVELS.forEach(L => {
+    const items = OBJECTS.filter(o => o.level === L.name && (!q || (o.label + ' ' + o.kind + ' ' + o.level).toLowerCase().includes(q)));
+    if (!items.length) return;
+    const h = document.createElement('div'); h.className = 'lvl';
+    h.textContent = L.name + (L.role ? ' · ' + L.role : ''); objList.appendChild(h);
+    items.forEach(o => {
+      const key = keyOf(o); shown++;
+      const row = document.createElement('div'); row.className = 'orow';
+      const pick = document.createElement('button'); pick.type = 'button'; pick.className = 'pick'; pick.dataset.key = key;
+      pick.setAttribute('aria-current', String(key === selKey));
+      pick.innerHTML = '<span class="n"></span><span class="s"></span>';
+      pick.querySelector('.n').textContent = o.label;
+      pick.querySelector('.s').textContent = fmt(o.w) + '×' + fmt(o.d) + ' m';
+      pick.addEventListener('click', () => selectObj(key, true));
+      const eye = document.createElement('button'); eye.type = 'button'; eye.className = 'eye'; eye.dataset.key = key;
+      const vis = (objNodes[key] || []).every(n => n.visible);
+      eye.setAttribute('aria-pressed', String(vis)); eye.title = vis ? 'Ausblenden' : 'Einblenden';
+      eye.setAttribute('aria-label', o.label + (vis ? ' ausblenden' : ' einblenden'));
+      eye.textContent = vis ? '◉' : '○';
+      eye.addEventListener('click', () => { (objNodes[key] || []).forEach(n => { n.visible = !vis; }); renderObjList(); });
+      row.append(pick, eye); objList.appendChild(row);
+    });
+  });
+  document.getElementById('objEmpty').hidden = shown > 0;
+}
+objFilter.addEventListener('input', renderObjList);
+
+function tint(key, on){
+  (objNodes[key] || []).forEach(n => n.traverse(m => {
+    if (!m.isMesh) return;
+    if (on && !m.userData.origMat) {
+      m.userData.origMat = m.material; const c = m.material.clone();
+      if (c.emissive) { c.emissive = HL.clone(); c.emissiveIntensity = 0.6; }
+      m.material = c;
+    } else if (!on && m.userData.origMat) { m.material.dispose(); m.material = m.userData.origMat; delete m.userData.origMat; }
+  }));
+}
+function boxOf(key){ const b = new THREE.Box3(); (objNodes[key] || []).forEach(n => b.expandByObject(n)); return b; }
+
+// Nur die Liste scrollen (scrollIntoView wuerde das ganze Fenster mitschieben)
+function revealInList(key){
+  const btn = objList.querySelector('.pick[data-key="' + key + '"]'); if (!btn) return;
+  const body = objPanel.querySelector('.body'); objPanel.scrollTop = 0;
+  const br = body.getBoundingClientRect(), r = btn.getBoundingClientRect();
+  if (r.top < br.top || r.bottom > br.bottom) body.scrollTop += (r.top - br.top) - (br.height - r.height) / 2;
+}
+function selectObj(key, fly){
+  if (selKey) tint(selKey, false);
+  if (selBox) { scene.remove(selBox); selBox = null; }
+  selKey = key && objByKey[key] ? key : null;
+  if (selKey) {
+    const o = objByKey[selKey];
+    if (levelNodes[o.level] && !levelNodes[o.level].visible) setLevel(o.level, true);       // Stockwerk zeigen
+    if ((groups[o.comp] || []).some(n => !n.visible)) setGroup(o.comp, true);                  // Bauteil zeigen
+    (objNodes[selKey] || []).forEach(n => { n.visible = true; });
+    tint(selKey, true);
+    selBox = new THREE.Box3Helper(boxOf(selKey).expandByScalar(0.04), 0x6ea8fe);
+    selBox.material.depthTest = false; selBox.material.transparent = true; selBox.renderOrder = 999;
+    scene.add(selBox);
+    const L = LEVELS.find(l => l.name === o.level);
+    document.getElementById('objTitle').textContent = o.label;
+    document.getElementById('objMeta').textContent = o.level + (L && L.role ? ' · ' + L.role : '') + ' · ' + o.kind +
+      '\nB ' + fmt(o.w) + ' × T ' + fmt(o.d) + ' × H ' + fmt(o.h) + ' m';
+    document.getElementById('objMeta').style.whiteSpace = 'pre-line';
+    objInfo.hidden = false;
+    if (fly) flyTo(boxOf(selKey));
+  } else {
+    objInfo.hidden = true;
+  }
+  objList.querySelectorAll('.pick').forEach(b => b.setAttribute('aria-current', String(b.dataset.key === selKey)));
+}
+document.getElementById('objFocus').addEventListener('click', () => { if (selKey) flyTo(boxOf(selKey)); });
+document.getElementById('objClear').addEventListener('click', () => selectObj(null));
+
+// Kamera sanft zum Objekt fahren (Blickrichtung bleibt)
+let flight = null;
+function flyTo(box){
+  const c = box.getCenter(new THREE.Vector3()); const size = box.getSize(new THREE.Vector3()).length();
+  const dir = camera.position.clone().sub(controls.target).normalize();
+  const endPos = c.clone().add(dir.multiplyScalar(Math.max(size * 3.0, 4.5)));
+  const p0 = camera.position.clone(), t0 = controls.target.clone(), start = performance.now();
+  const dur = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 650;
+  userMoved = true;
+  flight = (now) => {
+    const k = dur ? Math.min(1, (now - start) / dur) : 1; const e = k < .5 ? 2*k*k : 1 - Math.pow(-2*k + 2, 2) / 2;
+    camera.position.lerpVectors(p0, endPos, e); controls.target.lerpVectors(t0, c, e);
+    if (k >= 1) flight = null;
+  };
+}
+
+// Antippen im 3D waehlt ein Objekt (kurzer Tipp, kein Drehen)
+const ray = new THREE.Raycaster(); let downAt = null;
+renderer.domElement.addEventListener('pointerdown', e => { downAt = [e.clientX, e.clientY]; });
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!downAt) return; const moved = Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]); downAt = null;
+  if (moved > 6 || !ready) return;
+  const r = renderer.domElement.getBoundingClientRect();
+  ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+  const shown = o => { for (let x = o; x; x = x.parent) if (!x.visible) return false; return true; };
+  const cands = []; Object.values(objNodes).flat().forEach(n => n.traverse(m => { if (m.isMesh && shown(m)) cands.push(m); }));
+  const hit = ray.intersectObjects(cands, false)[0];
+  selectObj(hit ? hit.object.userData.objKey : null, false);
+  if (hit && !objPanel.open) objPanel.open = true;
+  if (hit) revealInList(hit.object.userData.objKey);
+});
+
+// Fenster am Desktop an der Titelleiste verschieben: Klick = auf/zu, Ziehen = verschieben (Position gemerkt)
+(function(){
+  const bar = objPanel.querySelector('summary'); const POS = 'haus.objs.pos';
+  function place(x, y){
+    const w = objPanel.offsetWidth;
+    x = Math.max(4, Math.min(innerWidth - w - 4, x)); y = Math.max(4, Math.min(innerHeight - 44, y));
+    Object.assign(objPanel.style, { left: x + 'px', top: y + 'px', right: 'auto', bottom: 'auto' });
+  }
+  try { const p = JSON.parse(localStorage.getItem(POS) || 'null'); if (p && !mobileMQ.matches) place(p.x, p.y); } catch (e) {}
+  let start = null, dragged = false;
+  // Bewegung am ganzen Fenster verfolgen: ein schneller Zug verlaesst die Titelleiste sofort
+  const move = e => {
+    if (!start || e.pointerId !== start.id) return;
+    if (!dragged && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 5) return;
+    if (!dragged) { dragged = true; objPanel.classList.add('dragging'); }
+    e.preventDefault(); place(e.clientX - start.dx, e.clientY - start.dy);
+  };
+  const end = e => {
+    if (!start || (e && e.pointerId !== start.id)) return;
+    removeEventListener('pointermove', move); removeEventListener('pointerup', end); removeEventListener('pointercancel', end);
+    if (dragged) {
+      objPanel.classList.remove('dragging'); const r = objPanel.getBoundingClientRect();
+      try { localStorage.setItem(POS, JSON.stringify({ x: r.left, y: r.top })); } catch (err) {}
+    }
+    start = null;
+  };
+  bar.addEventListener('pointerdown', e => {
+    if (mobileMQ.matches || e.button !== 0) return;
+    const r = objPanel.getBoundingClientRect();
+    start = { x: e.clientX, y: e.clientY, dx: e.clientX - r.left, dy: e.clientY - r.top, id: e.pointerId }; dragged = false;
+    addEventListener('pointermove', move); addEventListener('pointerup', end); addEventListener('pointercancel', end);
+  });
+  bar.addEventListener('click', e => { if (dragged) { e.preventDefault(); dragged = false; } });   // Ziehen klappt nicht zu
+  mobileMQ.addEventListener?.('change', () => { if (mobileMQ.matches) ['left','top','right','bottom'].forEach(k => objPanel.style[k] = ''); });
+})();
+
+// Handy: Ist die Objekt-Leiste offen, rueckt das Bild nach oben (Objekt nicht unter der Leiste)
+function sheetOffset(){
+  if (mobileMQ.matches && objPanel.open) camera.setViewOffset(innerWidth, innerHeight, 0, innerHeight * 0.2, innerWidth, innerHeight);
+  else camera.clearViewOffset();
+}
+objPanel.addEventListener('toggle', () => {
+  sheetOffset();
+  const ctrl = document.getElementById('ctrl');
+  if (objPanel.open && !mobileMQ.matches && !objPanel.style.left && ctrl.open) ctrl.open = false;
+});
+renderObjList();
+
 addEventListener('resize', () => {
   camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
   if (!userMoved) setView(currentView);   // Drehen Hoch/Quer: neu einpassen, solange nicht selbst bewegt
+  sheetOffset();
 });
-(function tick(){ requestAnimationFrame(tick); controls.update(); renderer.render(scene,camera); })();
+(function tick(now){ requestAnimationFrame(tick); if (flight) flight(now || performance.now()); controls.update(); renderer.render(scene,camera); })();
 </script>

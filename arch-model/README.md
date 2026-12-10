@@ -48,17 +48,33 @@ um gegen bekannte Werte zu kalibrieren (z. B. Plan sagt `B.: 47.0 m²`).
 
 ## In Blender öffnen
 
-1. `File ▸ Import ▸ glTF 2.0 (.glb/.gltf)`
-2. `house.glb` wählen.
+**Empfohlen: mit dem Setup-Skript** – es richtet alles ein, was man sonst von Hand klickt:
 
-Masse sind in **Metern**, das Modell steht aufrecht (glTF Y-up wird automatisch zu
-Blenders Z-up). Bauteile sind nach Gruppen benannt (`Shell`, `Slabs`, `Roof`,
-`Interior`, `RoomPads`, `Stairs`) und im Outliner einzeln wählbar.
+1. Blender öffnen → *Datei ▸ Neu ▸ Allgemein*
+2. Arbeitsbereich **Scripting** → `blender_setup.py` öffnen → **Skript ausführen** (▶)
+   (`house.glb` muss im selben Ordner liegen)
 
-> Neue Masse? `build_house.py` laufen lassen, in Blender `house.glb` erneut
-> importieren (altes Objekt vorher löschen) — oder *File ▸ Import* ersetzt es.
+Das Skript macht:
+- **Sammlungen pro Stockwerk** (Dach, OG3 … UG, Umgebung) – im Outliner ein-/ausblenden
+- **Materialien**: echtes Glas, Holzmaserung (Theken, Balken, Türen), Metall-Handlauf,
+  Beton-Decken, weisse Modellwände, matte Raumfarben
+- **Modellsockel**, Sonne + Himmel, ruhiger heller Hintergrund
+- **Kameras**: `Axo` (Axonometrie), `Perspektive` (von Südwesten), `Grundriss` (von oben,
+  Norden oben) – jeweils exakt aufs Modell eingepasst
+- **Kantenlinien** beim Rendern (Freestyle), Viewport mit Kavität + Umrissen
 
----
+Rendern ohne Oberfläche:
+```bash
+blender -b --python blender_setup.py -- --render haus.png
+blender -b --python blender_setup.py -- --render schnitt.png --hide Dach,OG3,OG2,OG1 --camera Perspektive
+blender -b --python blender_setup.py -- --render eg.png --hide Dach,OG3,OG2,OG1 --camera Grundriss
+blender -b --python blender_setup.py -- --engine cycles --samples 128 --render haus.png
+blender -b --python blender_setup.py -- --save haus.blend
+```
+
+Ohne Skript geht auch `Datei ▸ Import ▸ glTF 2.0` → `house.glb` (Meter, Z oben, Norden = +Y).
+
+![Blender-Render](render_blender_axo.png)
 
 ## WebGL-Viewer starten
 

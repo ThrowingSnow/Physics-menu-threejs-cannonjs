@@ -281,13 +281,14 @@ function setView(name){
   const r = Math.max(s.x,s.y,s.z);
   controls.target.copy(c);
   const P = {
-    front: [c.x,           c.y+0.15*r, c.z-1.65*r],
-    back:  [c.x,           c.y+0.15*r, c.z+1.65*r],
-    left:  [c.x-1.65*r,    c.y+0.15*r, c.z],
-    right: [c.x+1.65*r,    c.y+0.15*r, c.z],
-    top:   [c.x+0.001,     c.y+2.0*r,  c.z],
-    iso:   [c.x+0.88*r,    c.y+0.98*r, c.z+1.08*r],
-  }[name] || [c.x+0.88*r, c.y+0.98*r, c.z+1.08*r];
+    // Welt: X = Osten, -Z = Norden (Outdoor-Seite), +Z = Sueden
+    front: [c.x,           c.y+0.15*r, c.z+1.65*r],   // von Sueden
+    back:  [c.x,           c.y+0.15*r, c.z-1.65*r],   // von Norden
+    left:  [c.x-1.65*r,    c.y+0.15*r, c.z],          // von Westen
+    right: [c.x+1.65*r,    c.y+0.15*r, c.z],          // von Osten
+    top:   [c.x,           c.y+2.0*r,  c.z+0.001],    // von oben, Norden oben im Bild
+    iso:   [c.x+0.88*r,    c.y+0.98*r, c.z-1.08*r],   // von Nordosten (wie bisher)
+  }[name] || [c.x+0.88*r, c.y+0.98*r, c.z-1.08*r];
   // Hochformat (Handy): weiter weg, damit das Haus auch in der Breite reinpasst
   const k = Math.max(1, 0.86 / Math.max(camera.aspect, 0.3));
   camera.position.set(c.x + (P[0]-c.x)*k, c.y + (P[1]-c.y)*k, c.z + (P[2]-c.z)*k);

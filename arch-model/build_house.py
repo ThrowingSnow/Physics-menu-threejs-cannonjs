@@ -427,8 +427,12 @@ def write_glb(mb, out_path):
     for group, prim_list in groups.items():
         prims = []
         for matkey, d in prim_list:
-            pos = np.asarray(d["pos"], dtype=np.float32).reshape(-1,3)
-            nrm = np.asarray(d["nrm"], dtype=np.float32).reshape(-1,3)
+            # Plan-Koordinaten (x rechts, z = Papier-oben = Norden) in die glTF-Welt (Y oben,
+            # rechtshaendig): Norden liegt dort bei -Z. Ohne das waere das 3D ein Spiegelbild
+            # der Plaene. Spiegeln dreht die Dreiecke um -> Ecken 1/2 tauschen.
+            pos = np.asarray(d["pos"], dtype=np.float32).reshape(-1,3,3)[:, [0,2,1], :].reshape(-1,3)
+            nrm = np.asarray(d["nrm"], dtype=np.float32).reshape(-1,3,3)[:, [0,2,1], :].reshape(-1,3)
+            pos[:, 2] *= -1; nrm[:, 2] *= -1
             bv_p,_ = add(pos.reshape(-1)); a_p = len(accessors)
             accessors.append(Accessor(bufferView=bv_p, componentType=FLOAT, count=pos.shape[0],
                              type=VEC3, min=pos.min(axis=0).tolist(), max=pos.max(axis=0).tolist()))

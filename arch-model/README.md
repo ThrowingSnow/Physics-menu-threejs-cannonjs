@@ -24,6 +24,8 @@ automatisch dasselbe aktualisierte Modell. Kein Nachmodellieren von Hand.
 | `house.glb` | Das fertige Modell. Für Blender und WebGL. Wird neu generiert. |
 | `viewer/index.html` | Standalone WebGL-Viewer (Vogelperspektive, Three.js). |
 | `preview.png` | Offline-Vorschau aus dem letzten Build. |
+| `editor-addon/moebel-palette.js` | Schwebende Möbel-Palette mit Vorschaubildern für den Grundriss-Editor (ein File, keine Abhängigkeiten). |
+| `editor-addon/demo.html` | Demo: Palette + Mini-Grundriss zum Reinziehen. |
 
 ---
 
@@ -126,6 +128,8 @@ Auge = einzeln aus-/einblenden. Im 3D ein Objekt antippen wählt es ebenfalls au
 `Esc` hebt die Auswahl auf. Am Desktop lässt sich das Fenster an der Titelleiste
 verschieben (Position wird gemerkt), am Handy öffnet es als Leiste von unten.
 Jedes Objekt ist dafür im GLB ein eigenes Teil (`EG/Features#bar_arm`).
+Jede Zeile zeigt ein kleines Vorschaubild, das beim Laden aus dem echten
+Modellteil gerendert wird (Südost-Ansicht, eigener kleiner WebGL-Renderer).
 
 Bauteile im GLB: Türen mit Türblatt (offen zur Raumseite), Fenster mit Glas,
 Rahmen, Sprossen und Fensterbank, Wendeltreppe mit Spindel, Handlauf und
@@ -133,6 +137,36 @@ Stäben, Theken (`"style": "counter"`) mit Holzplatte auf dunklem Korpus.
 Die 2D-Pläne (`--plan`) sind im Stil eines Architekturplans gezeichnet:
 geschnittene Wände schwarz, Türaufschläge, Fenster, m² pro Raum,
 Sanitärsymbole, Massketten, Massstab und Plankopf.
+
+---
+
+## Möbel-Palette für den Grundriss-Editor
+
+`editor-addon/moebel-palette.js` ist ein schwebendes Fenster für einen beliebigen
+Web-Editor: 29 Möbel/Objekte in Kategorien (Bar, Küche, Wohnen, Büro, Bad, Technik, Bau),
+Suche, Vorschaubilder umschaltbar **3D** (Iso-Ansicht) / **Plan** (Draufsicht-Symbol).
+Klick = wählen, Kachel aus dem Fenster in den Plan ziehen = platzieren. Fenster verschiebbar,
+einklappbar (Doppelklick auf Titel), Position gemerkt, am Handy als Leiste unten.
+Läuft im Shadow DOM, beisst sich also nicht mit dem CSS des Editors.
+
+```html
+<script type="module">
+  import { createMoebelPalette } from './moebel-palette.js';
+  const pal = createMoebelPalette({
+    onPick: item => { /* Fixture-Werkzeug mit item scharf schalten (item = null: abgewählt) */ },
+    onDrop: (item, clientX, clientY) => { /* Bildschirm-px -> Planmeter umrechnen, item platzieren */ },
+    // theme: 'dark' | 'light'  (Standard: folgt dem System)
+    // items: [...]             (eigener Katalog, gleiches Format wie DEFAULT_ITEMS)
+  });
+  // pal.toggle(), pal.hide(), pal.selected, pal.clearSelection()
+  // Alternativ ohne Callbacks: document.addEventListener('moebel:drop', e => e.detail)
+</script>
+```
+
+`item = { id, name, cat, w, d, h, parts }` in Metern (w = Breite x, d = Tiefe, h = Höhe).
+`parts` sind einfache Quader/Zylinder/Kugeln. Daraus zeichnet `thumbnail(item, {mode})`
+die Vorschau, und dein Editor kann dieselben Teile als 3D-Modell bauen.
+Demo: `python3 arch-model/serve.py` → `http://localhost:8000/editor-addon/demo.html`.
 
 ---
 

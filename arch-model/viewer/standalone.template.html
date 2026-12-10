@@ -92,10 +92,11 @@
   #objList .lvl{color:var(--dim);font-size:10px;letter-spacing:.4px;margin:8px 2px 3px}
   #objList .lvl:first-child{margin-top:0}
   .orow{display:flex;gap:5px;align-items:stretch}
-  .orow .pick{flex:1;min-width:0;display:flex;justify-content:space-between;gap:8px;align-items:center;
+  .orow .pick{flex:1;min-width:0;display:flex;gap:8px;align-items:center;
     font:inherit;font-size:11.5px;color:var(--fg);text-align:left;cursor:pointer;min-height:34px;
-    background:#1a1d24;border:1px solid var(--line);border-radius:7px;padding:5px 9px}
-  .orow .pick .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    background:#1a1d24;border:1px solid var(--line);border-radius:7px;padding:3px 9px 3px 4px}
+  .orow .pick .th{flex:none;width:40px;height:40px;border-radius:5px;background:#20242d}
+  .orow .pick .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .orow .pick .s{color:var(--dim);font-size:10px;white-space:nowrap;font-variant-numeric:tabular-nums}
   .orow .pick[aria-current="true"]{border-color:var(--accent);background:#1b2433}
   .orow .eye{flex:none;width:34px;font:inherit;font-size:13px;color:var(--fg);cursor:pointer;
@@ -105,6 +106,8 @@
   .orow + .orow{margin-top:4px}
   #objInfo{border:1px solid var(--accent);border-radius:8px;padding:8px 10px;background:#162030}
   #objInfo .t{font-weight:600;font-size:12.5px}
+  #objInfo .top{display:flex;gap:10px;align-items:center}
+  #objThumb{flex:none;width:64px;height:64px;border-radius:7px;background:#20242d}
   #objInfo .m{color:var(--dim);font-size:11px;margin-top:2px;font-variant-numeric:tabular-nums}
   #objInfo .row{display:flex;gap:6px;margin-top:8px}
   #objInfo button{flex:1;font:inherit;font-size:11px;color:var(--fg);background:#1a1d24;border:1px solid var(--line);
@@ -201,8 +204,8 @@
   <div class="body">
     <div class="head">
     <div id="objInfo" hidden>
-      <div class="t" id="objTitle"></div>
-      <div class="m" id="objMeta"></div>
+      <div class="top"><img id="objThumb" alt="" hidden><div><div class="t" id="objTitle"></div>
+      <div class="m" id="objMeta"></div></div></div>
       <div class="row"><button id="objFocus" type="button">Hinfahren</button><button id="objClear" type="button">Auswahl aufheben</button></div>
     </div>
     <input id="objFilter" type="search" placeholder="Suchen, z.B. Bar" aria-label="Objekte suchen" autocomplete="off">
@@ -332,6 +335,7 @@ new GLTFLoader().parse(b64ToBuf(GLB_B64), '', (gltf) => {
   sun.shadow.camera.updateProjectionMatrix();
   setView('iso');
   document.getElementById('loading').hidden = true;
+  makeThumbs();
 }, (err) => {
   document.getElementById('loading').textContent = 'Fehler beim Laden des Modells.';
   console.error(err);
@@ -461,6 +465,40 @@ const objByKey = Object.fromEntries(OBJECTS.map(o => [keyOf(o), o]));
 const fmt = v => (Math.round(v * 100) / 100).toFixed(2);
 document.getElementById('objCount').textContent = OBJECTS.length ? '(' + OBJECTS.length + ')' : '';
 
+// Vorschaubilder: jedes Objekt einzeln aus dem echten Modell rendern (Suedost-Ansicht), in kleinen Portionen
+const thumbs = {};
+function makeThumbs(){
+  const keys = Object.keys(objNodes); if (!keys.length) return;
+  const S = 128, r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+  r.setPixelRatio(1); r.setSize(S, S, false); r.setClearColor(0x000000, 0);
+  r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping;
+  const sc = new THREE.Scene();
+  sc.add(new THREE.HemisphereLight('#eef3fb', '#3a332c', 1.25));
+  const dl = new THREE.DirectionalLight('#fff1dc', 2.2); dl.position.set(4, 7, 5); sc.add(dl);
+  const cam = new THREE.PerspectiveCamera(28, 1, 0.01, 200), dir = new THREE.Vector3(1, 0.85, 1).normalize();
+  let i = 0;
+  const step = () => {
+    const t0 = performance.now();
+    while (i < keys.length && performance.now() - t0 < 14) {
+      const k = keys[i++], g = new THREE.Group();
+      objNodes[k].forEach(n => {
+        if (objNodes[k].some(o => o !== n && o.getObjectById(n.id))) return;   // Kind schon im Eltern-Klon
+        n.updateWorldMatrix(true, true); const c = n.clone(true);
+        c.matrixAutoUpdate = false; c.matrix.copy(n.matrixWorld); c.visible = true; g.add(c);
+      });
+      g.updateMatrixWorld(true);
+      const sph = new THREE.Box3().setFromObject(g).getBoundingSphere(new THREE.Sphere());
+      const dist = sph.radius / Math.sin(THREE.MathUtils.degToRad(cam.fov / 2)) * 1.02;
+      cam.position.copy(sph.center).addScaledVector(dir, dist); cam.lookAt(sph.center);
+      cam.near = dist / 50; cam.far = dist * 4; cam.updateProjectionMatrix();
+      sc.add(g); r.render(sc, cam); thumbs[k] = r.domElement.toDataURL('image/png'); sc.remove(g);
+    }
+    if (i < keys.length) requestAnimationFrame(step);
+    else { r.dispose(); r.forceContextLoss(); renderObjList(); if (selKey) selectObj(selKey, false); }
+  };
+  requestAnimationFrame(step);
+}
+
 function renderObjList(){
   const q = objFilter.value.trim().toLowerCase(); objList.innerHTML = ''; let shown = 0;
   LEVELS.forEach(L => {
@@ -473,7 +511,8 @@ function renderObjList(){
       const row = document.createElement('div'); row.className = 'orow';
       const pick = document.createElement('button'); pick.type = 'button'; pick.className = 'pick'; pick.dataset.key = key;
       pick.setAttribute('aria-current', String(key === selKey));
-      pick.innerHTML = '<span class="n"></span><span class="s"></span>';
+      pick.innerHTML = '<img class="th" alt=""><span class="n"></span><span class="s"></span>';
+      const th = pick.querySelector('.th'); if (thumbs[key]) th.src = thumbs[key]; else th.style.visibility = 'hidden';
       pick.querySelector('.n').textContent = o.label;
       pick.querySelector('.s').textContent = fmt(o.w) + '×' + fmt(o.d) + ' m';
       pick.addEventListener('click', () => selectObj(key, true));
@@ -524,6 +563,7 @@ function selectObj(key, fly){
     scene.add(selBox);
     const L = LEVELS.find(l => l.name === o.level);
     document.getElementById('objTitle').textContent = o.label;
+    const ti = document.getElementById('objThumb'); ti.hidden = !thumbs[selKey]; if (thumbs[selKey]) ti.src = thumbs[selKey];
     document.getElementById('objMeta').textContent = o.level + (L && L.role ? ' · ' + L.role : '') + ' · ' + o.kind +
       '\nB ' + fmt(o.w) + ' × T ' + fmt(o.d) + ' × H ' + fmt(o.h) + ' m';
     document.getElementById('objMeta').style.whiteSpace = 'pre-line';

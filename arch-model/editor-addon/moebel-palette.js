@@ -1,0 +1,383 @@
+/*
+ * Moebel-Palette — schwebendes Fenster mit Vorschaubildern fuer einen Grundriss-Editor.
+ * Keine Abhaengigkeiten. Eigenes Shadow DOM, damit sich nichts mit dem Editor-CSS beisst.
+ *
+ *   import { createMoebelPalette } from './moebel-palette.js';
+ *   const pal = createMoebelPalette({
+ *     onPick(item)            { ... },   // Kachel angeklickt (item = null: Auswahl aufgehoben)
+ *     onDrop(item, x, y, ev)  { ... },   // Kachel aus dem Fenster gezogen und losgelassen (Bildschirm-px)
+ *   });
+ *   // alternativ: document.addEventListener('moebel:pick' | 'moebel:drop', e => e.detail)
+ *
+ * item = { id, name, cat, w, d, h, parts }   Masse in Metern: w = Breite (x), d = Tiefe (z), h = Hoehe
+ * Teile: {t:'b', x,y,z, w,d,h, c}  Quader     (x,z = hintere linke Ecke, y = Unterkante)
+ *        {t:'c', x,y,z, r,h, c}    Zylinder   (x,z = Mitte)
+ *        {t:'s', x,y,z, r, c}      Kugel      (x,y,z = Mitte)
+ * Teile werden in der angegebenen Reihenfolge gemalt: hinten/unten zuerst.
+ */
+
+const WOOD = '#b98a55', DARK = '#3b3733', STEEL = '#c9ced6', WHITE = '#eeeeea', FABRIC = '#6f7f99',
+      CERAMIC = '#f4f4f0', GLASS = 'rgba(170,205,235,.35)', CONCRETE = '#a9a69f', BLACK = '#26272b', GREEN = '#5f9a5a';
+
+const b = (x, y, z, w, d, h, c) => ({ t: 'b', x, y, z, w, d, h, c });
+const cy = (x, y, z, r, h, c) => ({ t: 'c', x, y, z, r, h, c });
+const sp = (x, y, z, r, c) => ({ t: 's', x, y, z, r, c });
+const legs4 = (w, d, h, s = 0.05, i = 0.04, c = DARK) =>
+  [b(i, 0, i, s, s, h, c), b(w - i - s, 0, i, s, s, h, c), b(i, 0, d - i - s, s, s, h, c), b(w - i - s, 0, d - i - s, s, s, h, c)];
+
+export const DEFAULT_ITEMS = [
+  // ---- Bar & Club ----
+  { id: 'theke', name: 'Theke', cat: 'Bar', w: 2.0, d: 0.6, h: 1.1,
+    parts: [b(0, 0, 0.08, 2.0, 0.5, 1.04, DARK), b(0, 1.04, 0, 2.0, 0.6, 0.06, WOOD), cy(0.1, 0.18, 0.62, 0.02, 0.02, STEEL)] },
+  { id: 'backbar', name: 'Backbar', cat: 'Bar', w: 1.8, d: 0.45, h: 2.0,
+    parts: [b(0, 0, 0, 1.8, 0.05, 2.0, DARK), b(0, 0, 0, 1.8, 0.45, 0.9, DARK), b(0, 0.9, 0, 1.8, 0.45, 0.04, WOOD),
+            b(0, 1.3, 0, 1.8, 0.25, 0.03, WOOD), b(0, 1.65, 0, 1.8, 0.25, 0.03, WOOD),
+            ...[0.15, 0.35, 0.55, 1.1, 1.3, 1.5].map(x => cy(x, 1.33, 0.12, 0.035, 0.24, '#7fae7a'))] },
+  { id: 'barhocker', name: 'Barhocker', cat: 'Bar', w: 0.4, d: 0.4, h: 0.76,
+    parts: [cy(0.2, 0, 0.2, 0.19, 0.03, STEEL), cy(0.2, 0.03, 0.2, 0.03, 0.67, STEEL), cy(0.2, 0.7, 0.2, 0.18, 0.06, BLACK)] },
+  { id: 'stehtisch', name: 'Stehtisch', cat: 'Bar', w: 0.7, d: 0.7, h: 1.1,
+    parts: [cy(0.35, 0, 0.35, 0.25, 0.03, STEEL), cy(0.35, 0.03, 0.35, 0.035, 1.03, STEEL), cy(0.35, 1.06, 0.35, 0.35, 0.04, WOOD)] },
+  { id: 'djbooth', name: 'DJ-Booth', cat: 'Bar', w: 2.4, d: 0.7, h: 1.0,
+    parts: [b(0, 0, 0, 2.4, 0.7, 0.96, DARK), b(0, 0.96, 0, 2.4, 0.7, 0.04, WOOD),
+            b(0.25, 1.0, 0.12, 0.45, 0.36, 0.08, BLACK), cy(0.47, 1.08, 0.3, 0.14, 0.01, '#55585e'),
+            b(0.98, 1.0, 0.1, 0.44, 0.42, 0.09, '#2e3036'),
+            b(1.7, 1.0, 0.12, 0.45, 0.36, 0.08, BLACK), cy(1.92, 1.08, 0.3, 0.14, 0.01, '#55585e')] },
+  { id: 'pa', name: 'Lautsprecher', cat: 'Bar', w: 0.5, d: 0.45, h: 0.8,
+    parts: [b(0, 0, 0, 0.5, 0.45, 0.8, BLACK), b(0.04, 0.04, 0.44, 0.42, 0.02, 0.72, '#3a3c42')] },
+  { id: 'getraenkekuehler', name: 'Getränkekühler', cat: 'Bar', w: 0.6, d: 0.6, h: 1.85,
+    parts: [b(0, 0, 0, 0.6, 0.6, 1.85, STEEL), b(0.05, 0.12, 0.58, 0.5, 0.03, 1.6, GLASS)] },
+  // ---- Kueche ----
+  { id: 'kuechenzeile', name: 'Küchenzeile', cat: 'Küche', w: 2.4, d: 0.6, h: 2.15,
+    parts: [b(0, 0.9, 0, 2.4, 0.02, 0.55, '#d8d4cc'), b(0, 1.45, 0, 2.4, 0.35, 0.7, WHITE), b(0, 0, 0, 2.4, 0.6, 0.86, WHITE), b(0, 0.86, 0, 2.4, 0.6, 0.04, WOOD),
+            b(1.5, 0.88, 0.1, 0.5, 0.4, 0.03, '#8d939b'), b(0.3, 0.9, 0.08, 0.6, 0.5, 0.005, BLACK)] },
+  { id: 'spuele', name: 'Spüle', cat: 'Küche', w: 0.8, d: 0.6, h: 0.9,
+    parts: [b(0, 0, 0, 0.8, 0.6, 0.86, WHITE), b(0, 0.86, 0, 0.8, 0.6, 0.04, STEEL), b(0.15, 0.88, 0.12, 0.5, 0.36, 0.03, '#8d939b'),
+            cy(0.4, 0.9, 0.06, 0.015, 0.25, STEEL)] },
+  { id: 'kuehlschrank', name: 'Kühlschrank', cat: 'Küche', w: 0.6, d: 0.65, h: 1.8,
+    parts: [b(0, 0, 0, 0.6, 0.65, 1.8, WHITE), b(0.5, 0.9, 0.65, 0.03, 0.03, 0.5, STEEL)] },
+  { id: 'esstisch', name: 'Esstisch', cat: 'Küche', w: 1.6, d: 0.9, h: 0.75,
+    parts: [...legs4(1.6, 0.9, 0.71), b(0, 0.71, 0, 1.6, 0.9, 0.04, WOOD)] },
+  { id: 'stuhl', name: 'Stuhl', cat: 'Küche', w: 0.45, d: 0.5, h: 0.85,
+    parts: [...legs4(0.45, 0.5, 0.43, 0.035, 0.02), b(0, 0.43, 0, 0.45, 0.5, 0.04, WOOD), b(0, 0.47, 0, 0.45, 0.04, 0.38, WOOD)] },
+  // ---- Wohnen ----
+  { id: 'sofa', name: 'Sofa', cat: 'Wohnen', w: 2.1, d: 0.9, h: 0.8,
+    parts: [b(0, 0, 0, 2.1, 0.22, 0.8, FABRIC), b(0, 0, 0, 2.1, 0.9, 0.4, FABRIC), b(0, 0, 0, 0.18, 0.9, 0.62, FABRIC),
+            b(1.92, 0, 0, 0.18, 0.9, 0.62, FABRIC), b(0.2, 0.4, 0.24, 0.84, 0.64, 0.08, '#7d8da7'), b(1.06, 0.4, 0.24, 0.84, 0.64, 0.08, '#7d8da7')] },
+  { id: 'bett', name: 'Bett 160', cat: 'Wohnen', w: 1.6, d: 2.0, h: 0.9,
+    parts: [b(0, 0, 0, 1.6, 0.06, 0.9, WOOD), b(0, 0, 0, 1.6, 2.0, 0.3, WOOD), b(0.03, 0.3, 0.06, 1.54, 1.92, 0.2, WHITE),
+            b(0.12, 0.5, 0.12, 0.6, 0.38, 0.1, '#dfe3ea'), b(0.88, 0.5, 0.12, 0.6, 0.38, 0.1, '#dfe3ea'),
+            b(0.03, 0.5, 0.75, 1.54, 1.23, 0.04, '#8aa0b8')] },
+  { id: 'schrank', name: 'Schrank', cat: 'Wohnen', w: 1.2, d: 0.6, h: 2.1,
+    parts: [b(0, 0, 0, 1.2, 0.6, 2.1, '#d9d3c7'), b(0.59, 0.05, 0.6, 0.02, 0.005, 2.0, '#9c958a'),
+            b(0.5, 1.0, 0.6, 0.02, 0.03, 0.2, STEEL), b(0.68, 1.0, 0.6, 0.02, 0.03, 0.2, STEEL)] },
+  { id: 'regal', name: 'Regal', cat: 'Wohnen', w: 0.9, d: 0.35, h: 1.8,
+    parts: [b(0, 0, 0, 0.9, 0.02, 1.8, WOOD), b(0, 0, 0, 0.03, 0.35, 1.8, WOOD), b(0.87, 0, 0, 0.03, 0.35, 1.8, WOOD),
+            ...[0, 0.45, 0.9, 1.35, 1.77].map(y => b(0, y, 0, 0.9, 0.35, 0.03, WOOD)),
+            b(0.1, 0.48, 0.05, 0.08, 0.22, 0.3, '#b04a3c'), b(0.19, 0.48, 0.05, 0.06, 0.22, 0.27, '#3c6fb0'), b(0.5, 0.93, 0.08, 0.2, 0.2, 0.18, CERAMIC)] },
+  { id: 'pflanze', name: 'Pflanze', cat: 'Wohnen', w: 0.5, d: 0.5, h: 1.2,
+    parts: [cy(0.25, 0, 0.25, 0.17, 0.35, '#b56a45'), cy(0.25, 0.35, 0.25, 0.025, 0.4, '#6b5236'), sp(0.25, 0.9, 0.25, 0.3, GREEN)] },
+  // ---- Buero ----
+  { id: 'schreibtisch', name: 'Schreibtisch', cat: 'Büro', w: 1.6, d: 0.8, h: 1.2,
+    parts: [b(0.02, 0, 0.05, 0.05, 0.7, 0.72, BLACK), b(1.53, 0, 0.05, 0.05, 0.7, 0.72, BLACK), b(0, 0.72, 0, 1.6, 0.8, 0.03, WHITE),
+            b(0.75, 0.75, 0.15, 0.1, 0.06, 0.12, BLACK), b(0.45, 0.85, 0.15, 0.7, 0.03, 0.38, BLACK), b(0.55, 0.75, 0.45, 0.5, 0.16, 0.015, '#55585e')] },
+  { id: 'buerostuhl', name: 'Bürostuhl', cat: 'Büro', w: 0.6, d: 0.6, h: 1.1,
+    parts: [cy(0.3, 0, 0.3, 0.3, 0.04, BLACK), cy(0.3, 0.04, 0.3, 0.025, 0.42, STEEL), b(0.07, 0.46, 0.1, 0.46, 0.46, 0.07, BLACK),
+            b(0.09, 0.53, 0.08, 0.42, 0.06, 0.55, BLACK)] },
+  { id: 'aktenschrank', name: 'Rollcontainer', cat: 'Büro', w: 0.42, d: 0.55, h: 0.6,
+    parts: [b(0, 0.03, 0, 0.42, 0.55, 0.57, '#d6d8dc'), b(0.14, 0.45, 0.55, 0.14, 0.015, 0.02, STEEL), b(0.14, 0.25, 0.55, 0.14, 0.015, 0.02, STEEL)] },
+  // ---- Bad ----
+  { id: 'wc', name: 'WC', cat: 'Bad', w: 0.38, d: 0.62, h: 0.8,
+    parts: [b(0.02, 0.3, 0, 0.34, 0.16, 0.5, CERAMIC), cy(0.19, 0, 0.38, 0.11, 0.25, CERAMIC), cy(0.19, 0.25, 0.4, 0.18, 0.15, CERAMIC)] },
+  { id: 'lavabo', name: 'Lavabo', cat: 'Bad', w: 0.6, d: 0.45, h: 0.9,
+    parts: [cy(0.3, 0, 0.18, 0.08, 0.68, CERAMIC), b(0, 0.68, 0, 0.6, 0.45, 0.17, CERAMIC), b(0.08, 0.8, 0.1, 0.44, 0.28, 0.05, '#d7dcde'),
+            cy(0.3, 0.85, 0.05, 0.015, 0.14, STEEL)] },
+  { id: 'dusche', name: 'Dusche', cat: 'Bad', w: 0.9, d: 0.9, h: 2.0,
+    parts: [b(0, 0, 0, 0.9, 0.9, 0.06, CERAMIC), b(0, 0.06, 0, 0.9, 0.02, 1.94, '#cfd6da'), b(0, 0.06, 0, 0.02, 0.9, 1.94, '#cfd6da'),
+            cy(0.45, 1.85, 0.12, 0.1, 0.02, STEEL), b(0.88, 0.06, 0, 0.02, 0.9, 1.94, GLASS), b(0, 0.06, 0.88, 0.9, 0.02, 1.94, GLASS)] },
+  { id: 'badewanne', name: 'Badewanne', cat: 'Bad', w: 1.7, d: 0.75, h: 0.6,
+    parts: [b(0, 0, 0, 1.7, 0.75, 0.6, CERAMIC), b(0.08, 0.58, 0.08, 1.54, 0.59, 0.025, '#cfe0ea')] },
+  { id: 'waschmaschine', name: 'Waschmaschine', cat: 'Technik', w: 0.6, d: 0.6, h: 0.85,
+    parts: [b(0, 0, 0, 0.6, 0.6, 0.85, WHITE), b(0, 0.85, 0, 0.6, 0.6, 0.005, '#dcdcd8'), b(0.05, 0.72, 0.6, 0.5, 0.005, 0.1, '#c8ccd2')] },
+  { id: 'tumbler', name: 'Tumbler', cat: 'Technik', w: 0.6, d: 0.6, h: 0.85,
+    parts: [b(0, 0, 0, 0.6, 0.6, 0.85, '#e3e5e8'), b(0.05, 0.72, 0.6, 0.5, 0.005, 0.1, '#9fb4c8')] },
+  { id: 'heizung', name: 'Heizkessel', cat: 'Technik', w: 0.6, d: 0.6, h: 1.6,
+    parts: [b(0, 0, 0, 0.6, 0.6, 1.6, '#e7e3da'), cy(0.3, 1.6, 0.3, 0.07, 0.3, STEEL), b(0.15, 1.3, 0.6, 0.3, 0.005, 0.15, BLACK)] },
+  // ---- Bauteile ----
+  { id: 'stuetze', name: 'Stütze', cat: 'Bau', w: 0.25, d: 0.25, h: 2.6,
+    parts: [b(0, 0, 0, 0.25, 0.25, 2.6, CONCRETE)] },
+  { id: 'stuetze_rund', name: 'Rundstütze', cat: 'Bau', w: 0.3, d: 0.3, h: 2.6,
+    parts: [cy(0.15, 0, 0.15, 0.15, 2.6, CONCRETE)] },
+];
+
+// ---------------- Vorschaubilder (Iso-Ansicht von Suedost oder Grundriss) ----------------
+const C30 = Math.cos(Math.PI / 6), S30 = 0.5;
+const iso = (x, y, z) => [(x - z) * C30, (x + z) * S30 - y];
+
+function shade(col, k) {
+  if (col.startsWith('rgba')) return col;
+  const n = parseInt(col.slice(1), 16);
+  const ch = s => Math.max(0, Math.min(255, Math.round(((n >> s) & 255) * k)));
+  return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
+}
+function partBounds(p) {   // projizierte 2D-Ecken eines Teils
+  if (p.t === 'b') {
+    const pts = [];
+    for (const dx of [0, p.w]) for (const dy of [0, p.h]) for (const dz of [0, p.d]) pts.push(iso(p.x + dx, p.y + dy, p.z + dz));
+    return pts;
+  }
+  if (p.t === 'c') {
+    const rx = p.r * C30 * Math.SQRT2, ry = p.r * S30 * Math.SQRT2, [cx, cyB] = iso(p.x, p.y, p.z), [, cyT] = iso(p.x, p.y + p.h, p.z);
+    return [[cx - rx, cyT - ry], [cx + rx, cyB + ry]];
+  }
+  const [cx, cy0] = iso(p.x, p.y, p.z); return [[cx - p.r, cy0 - p.r], [cx + p.r, cy0 + p.r]];
+}
+
+function drawIso(ctx, item, W, H, pad) {
+  const pts = item.parts.flatMap(partBounds);
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const s = Math.min((W - 2 * pad) / (x1 - x0 || 1), (H - 2 * pad) / (y1 - y0 || 1));
+  const ox = (W - (x1 - x0) * s) / 2 - x0 * s, oy = (H - (y1 - y0) * s) / 2 - y0 * s;
+  const P = (x, y, z) => { const [u, v] = iso(x, y, z); return [u * s + ox, v * s + oy]; };
+  // Bodenschatten
+  const [gx0, gy0] = P(0, 0, 0), [gx1, gy1] = P(item.w, 0, item.d), [gx2] = P(item.w, 0, 0), [gx3] = P(0, 0, item.d);
+  ctx.fillStyle = 'rgba(0,0,0,.12)'; ctx.beginPath();
+  ctx.ellipse((gx2 + gx3) / 2, (gy0 + gy1) / 2, Math.abs(gx2 - gx3) / 2 + 2, Math.abs(gy1 - gy0) / 2 + 2, 0, 0, 7); ctx.fill();
+  ctx.lineJoin = 'round'; ctx.lineWidth = Math.max(0.6, s * 0.006);
+  const poly = (a, fill) => { ctx.beginPath(); a.forEach(([u, v], i) => i ? ctx.lineTo(u, v) : ctx.moveTo(u, v)); ctx.closePath();
+    ctx.fillStyle = fill; ctx.fill(); ctx.strokeStyle = 'rgba(15,17,22,.55)'; ctx.stroke(); };
+  for (const p of item.parts) {
+    if (p.t === 'b') {
+      const { x, y, z, w, d, h, c } = p;
+      poly([P(x, y + h, z), P(x + w, y + h, z), P(x + w, y + h, z + d), P(x, y + h, z + d)], shade(c, 1.06));   // oben
+      poly([P(x + w, y, z), P(x + w, y, z + d), P(x + w, y + h, z + d), P(x + w, y + h, z)], shade(c, 0.80));   // Ost
+      poly([P(x, y, z + d), P(x + w, y, z + d), P(x + w, y + h, z + d), P(x, y + h, z + d)], shade(c, 0.64));   // Sued
+    } else if (p.t === 'c') {
+      const [cx, cb] = P(p.x, p.y, p.z), [, ct] = P(p.x, p.y + p.h, p.z), rx = p.r * C30 * Math.SQRT2 * s, ry = p.r * S30 * Math.SQRT2 * s;
+      const g = ctx.createLinearGradient(cx - rx, 0, cx + rx, 0);
+      g.addColorStop(0, shade(p.c, 0.62)); g.addColorStop(0.55, shade(p.c, 0.86)); g.addColorStop(1, shade(p.c, 0.7));
+      ctx.beginPath(); ctx.ellipse(cx, cb, rx, ry, 0, 0, Math.PI); ctx.lineTo(cx - rx, ct); ctx.ellipse(cx, ct, rx, ry, 0, Math.PI, 0, true);
+      ctx.closePath(); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = 'rgba(15,17,22,.55)'; ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(cx, ct, rx, ry, 0, 0, 7); ctx.fillStyle = shade(p.c, 1.06); ctx.fill(); ctx.stroke();
+    } else {
+      const [cx, c0] = P(p.x, p.y, p.z), r = p.r * s, g = ctx.createRadialGradient(cx - r * .35, c0 - r * .4, r * .1, cx, c0, r);
+      g.addColorStop(0, shade(p.c, 1.25)); g.addColorStop(1, shade(p.c, 0.62));
+      ctx.beginPath(); ctx.arc(cx, c0, r, 0, 7); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = 'rgba(15,17,22,.4)'; ctx.stroke();
+    }
+  }
+}
+
+function drawPlan(ctx, item, W, H, pad, ink) {   // Grundriss-Symbol: Sicht von oben, Sueden unten
+  const s = Math.min((W - 2 * pad) / item.w, (H - 2 * pad) / item.d), ox = (W - item.w * s) / 2, oz = (H - item.d * s) / 2;
+  ctx.lineWidth = 1; ctx.strokeStyle = ink;
+  const order = item.parts.map((p, i) => [p, i]).sort((a, c) => ((a[0].y + (a[0].h || 0)) - (c[0].y + (c[0].h || 0))) || a[1] - c[1]);
+  for (const [p] of order) {
+    ctx.fillStyle = p.c.startsWith('rgba') ? 'rgba(170,205,235,.25)' : shade(p.c, 1.0);
+    ctx.globalAlpha = 0.9; ctx.beginPath();
+    if (p.t === 'b') ctx.rect(ox + p.x * s, oz + p.z * s, Math.max(1, p.w * s), Math.max(1, p.d * s));
+    else ctx.arc(ox + p.x * s, oz + p.z * s, p.r * s, 0, 7);
+    ctx.fill(); ctx.globalAlpha = 1; ctx.stroke();
+  }
+  ctx.setLineDash([3, 2]); ctx.strokeStyle = ink; ctx.globalAlpha = .5;
+  ctx.strokeRect(ox - .5, oz - .5, item.w * s + 1, item.d * s + 1); ctx.setLineDash([]); ctx.globalAlpha = 1;
+}
+
+const thumbCache = new Map();
+export function thumbnail(item, { size = 72, mode = 'iso', ink = '#cfd6e2' } = {}) {
+  const dpr = Math.min(globalThis.devicePixelRatio || 1, 2), key = item.id + '|' + mode + '|' + size + '|' + dpr + '|' + ink;
+  if (thumbCache.has(key)) return thumbCache.get(key);
+  const cv = document.createElement('canvas'); cv.width = cv.height = Math.round(size * dpr);
+  const ctx = cv.getContext('2d'); ctx.scale(dpr, dpr);
+  mode === 'plan' ? drawPlan(ctx, item, size, size, 8, ink) : drawIso(ctx, item, size, size, 6);
+  const url = cv.toDataURL('image/png'); thumbCache.set(key, url); return url;
+}
+
+// ---------------- Fenster ----------------
+const CSS = `
+:host{all:initial}
+.win{--bg:#12151b;--panel:#171a21;--line:#2a2f3a;--fg:#e8ecf3;--dim:#8f98a8;--accent:#6ea8fe;--tile:#1b1f27;
+  position:fixed;z-index:2147483000;width:316px;max-width:calc(100vw - 16px);display:flex;flex-direction:column;
+  max-height:min(72vh,620px);background:color-mix(in srgb,var(--bg) 94%,transparent);color:var(--fg);
+  font:12px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;border:1px solid var(--line);border-radius:12px;
+  box-shadow:0 12px 32px rgba(0,0,0,.45);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);overflow:hidden}
+@media (prefers-color-scheme:light){.win.auto{--bg:#f7f7f5;--panel:#fff;--line:#d9dbe0;--fg:#1d2128;--dim:#6b7280;--tile:#eef0f3;--accent:#2f6fd6}}
+.win.light{--bg:#f7f7f5;--panel:#fff;--line:#d9dbe0;--fg:#1d2128;--dim:#6b7280;--tile:#eef0f3;--accent:#2f6fd6}
+.bar{display:flex;align-items:center;gap:8px;padding:8px 8px 8px 12px;cursor:grab;user-select:none;touch-action:none;min-height:40px;box-sizing:border-box}
+.win.drag .bar{cursor:grabbing}
+.bar .t{flex:1;font-weight:600;font-size:12.5px;letter-spacing:.2px}
+.bar .t small{color:var(--dim);font-weight:400;margin-left:4px}
+.ib{font:inherit;color:var(--fg);background:transparent;border:1px solid transparent;border-radius:7px;min-width:30px;height:30px;cursor:pointer;line-height:1}
+.ib:hover{background:var(--tile)} .ib:focus-visible,.tile:focus-visible,.chip:focus-visible,input:focus-visible,.seg button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.win.min .content{display:none}
+.content{display:flex;flex-direction:column;min-height:0;border-top:1px solid var(--line)}
+.tools{display:flex;flex-direction:column;gap:8px;padding:10px 10px 8px}
+.row{display:flex;gap:6px;align-items:center}
+input{flex:1;min-width:0;font:inherit;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:7px 9px;min-height:32px;box-sizing:border-box}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;flex:none}
+.seg button{font:inherit;font-size:11px;color:var(--dim);background:var(--panel);border:0;padding:0 9px;min-height:30px;cursor:pointer}
+.seg button[aria-pressed=true]{color:var(--fg);background:var(--tile);box-shadow:inset 0 -2px 0 var(--accent)}
+.chips{display:flex;flex-wrap:wrap;gap:5px}
+.chip{flex:none;font:inherit;font-size:11px;color:var(--dim);background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:4px 10px;cursor:pointer;min-height:28px}
+.chip[aria-pressed=true]{color:var(--fg);border-color:var(--accent)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:6px;padding:2px 10px 10px;overflow:auto;min-height:0;overscroll-behavior:contain}
+.tile{display:flex;flex-direction:column;align-items:center;gap:2px;font:inherit;color:var(--fg);background:var(--tile);
+  border:1px solid var(--line);border-radius:9px;padding:6px 4px 6px;cursor:grab;touch-action:pan-y;text-align:center;user-select:none}
+.tile:hover{border-color:color-mix(in srgb,var(--accent) 50%,var(--line))}
+.tile[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 16%,var(--tile))}
+.tile img{width:72px;height:72px;pointer-events:none}
+.tile .n{font-size:11.5px;font-weight:550;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tile .s{font-size:10px;color:var(--dim);font-variant-numeric:tabular-nums}
+.empty{grid-column:1/-1;color:var(--dim);padding:10px 2px}
+.foot{border-top:1px solid var(--line);padding:8px 10px;color:var(--dim);font-size:11px;display:flex;gap:8px;align-items:center;min-height:20px}
+.foot b{color:var(--fg);font-weight:600}
+.ghost{position:fixed;z-index:2147483001;pointer-events:none;width:64px;height:64px;transform:translate(-50%,-60%);opacity:.9;
+  filter:drop-shadow(0 6px 10px rgba(0,0,0,.4))}
+@media (max-width:640px){
+  .win{left:8px!important;right:8px!important;top:auto!important;bottom:calc(8px + env(safe-area-inset-bottom,0px))!important;width:auto;max-width:none;max-height:52vh}
+  .bar{cursor:default}
+  .grid{grid-template-columns:repeat(auto-fill,minmax(80px,1fr))}
+}
+@media (prefers-reduced-motion:no-preference){.tile{transition:border-color .12s,background .12s}}
+`;
+
+export function createMoebelPalette(opts = {}) {
+  const items = opts.items || DEFAULT_ITEMS;
+  const store = opts.storageKey || 'moebelPalette';
+  const host = document.createElement('div'); host.setAttribute('data-moebel-palette', '');
+  const root = host.attachShadow({ mode: 'open' });
+  const cats = ['Alle', ...new Set(items.map(i => i.cat))];
+  const load = k => { try { return JSON.parse(localStorage.getItem(store + '.' + k)); } catch (e) { return null; } };
+  const save = (k, v) => { try { localStorage.setItem(store + '.' + k, JSON.stringify(v)); } catch (e) {} };
+  const st = { cat: load('cat') || 'Alle', mode: load('mode') || 'iso', q: '', sel: null, min: !!load('min') };
+  if (!cats.includes(st.cat)) st.cat = 'Alle';
+
+  root.innerHTML = `<style>${CSS}</style>
+  <section class="win ${opts.theme === 'light' ? 'light' : opts.theme === 'dark' ? '' : 'auto'}" role="dialog" aria-label="Möbel & Objekte">
+    <div class="bar"><span class="t">${opts.title || 'Möbel & Objekte'}<small class="cnt"></small></span>
+      <button class="ib min" type="button" aria-label="Einklappen" title="Einklappen (Doppelklick auf Titel)">−</button>
+      <button class="ib x" type="button" aria-label="Schliessen" title="Schliessen (Esc)">✕</button></div>
+    <div class="content">
+      <div class="tools">
+        <div class="row"><input type="search" placeholder="Suchen … (z. B. Bar, WC)" aria-label="Möbel suchen">
+          <div class="seg" role="group" aria-label="Vorschau"><button type="button" data-m="iso">3D</button><button type="button" data-m="plan">Plan</button></div></div>
+        <div class="chips" role="group" aria-label="Kategorie"></div>
+      </div>
+      <div class="grid" role="list"></div>
+      <div class="foot" aria-live="polite">Klicken = wählen · in den Plan ziehen = platzieren</div>
+    </div>
+  </section>`;
+  const $ = s => root.querySelector(s);
+  const win = $('.win'), grid = $('.grid'), chips = $('.chips'), input = $('input'), foot = $('.foot');
+  const ink = () => getComputedStyle(win).getPropertyValue('--fg').trim() || '#cfd6e2';
+  win.classList.toggle('min', st.min);
+
+  cats.forEach(c => { const bt = document.createElement('button'); bt.type = 'button'; bt.className = 'chip'; bt.textContent = c; bt.dataset.c = c;
+    bt.addEventListener('click', () => { st.cat = c; save('cat', c); render(); }); chips.appendChild(bt); });
+  root.querySelectorAll('.seg button').forEach(bt => bt.addEventListener('click', () => { st.mode = bt.dataset.m; save('mode', st.mode); render(); }));
+  input.addEventListener('input', () => { st.q = input.value.trim().toLowerCase(); render(); });
+
+  const dim = i => `${i.w.toFixed(2)} × ${i.d.toFixed(2)} m`;
+  function render() {
+    chips.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', String(c.dataset.c === st.cat)));
+    root.querySelectorAll('.seg button').forEach(bt => bt.setAttribute('aria-pressed', String(bt.dataset.m === st.mode)));
+    const list = items.filter(i => (st.cat === 'Alle' || i.cat === st.cat) && (!st.q || (i.name + ' ' + i.cat + ' ' + i.id).toLowerCase().includes(st.q)));
+    $('.cnt').textContent = `(${list.length})`;
+    grid.innerHTML = '';
+    if (!list.length) { const e = document.createElement('div'); e.className = 'empty'; e.textContent = 'Nichts gefunden.'; grid.appendChild(e); }
+    const fg = ink();
+    for (const it of list) {
+      const t = document.createElement('button'); t.type = 'button'; t.className = 'tile'; t.setAttribute('role', 'listitem');
+      t.dataset.id = it.id; t.setAttribute('aria-pressed', String(st.sel === it.id));
+      t.title = `${it.name} — B ${it.w.toFixed(2)} × T ${it.d.toFixed(2)} × H ${it.h.toFixed(2)} m`;
+      const img = new Image(); img.alt = ''; img.src = thumbnail(it, { mode: st.mode, ink: fg }); img.draggable = false;
+      const n = document.createElement('span'); n.className = 'n'; n.textContent = it.name;
+      const s = document.createElement('span'); s.className = 's'; s.textContent = dim(it);
+      t.append(img, n, s); grid.appendChild(t);
+    }
+  }
+  function select(id) {
+    st.sel = st.sel === id ? null : id;
+    grid.querySelectorAll('.tile').forEach(t => t.setAttribute('aria-pressed', String(t.dataset.id === st.sel)));
+    const it = items.find(i => i.id === st.sel) || null;
+    foot.innerHTML = it ? `<span><b></b> · B ${it.w.toFixed(2)} × T ${it.d.toFixed(2)} × H ${it.h.toFixed(2)} m</span>` : 'Klicken = wählen · in den Plan ziehen = platzieren';
+    if (it) foot.querySelector('b').textContent = it.name;
+    opts.onPick && opts.onPick(it);
+    document.dispatchEvent(new CustomEvent('moebel:pick', { detail: { item: it } }));
+  }
+
+  // Kachel: Klick = waehlen, Ziehen aus dem Fenster = platzieren
+  let drag = null, ghost = null;
+  grid.addEventListener('pointerdown', e => {
+    const t = e.target.closest('.tile'); if (!t || e.button !== 0) return;
+    drag = { id: t.dataset.id, x: e.clientX, y: e.clientY, pid: e.pointerId, on: false, src: t.querySelector('img').src };
+    addEventListener('pointermove', dmove, { passive: false }); addEventListener('pointerup', dend); addEventListener('pointercancel', dend);
+  });
+  function dmove(e) {
+    if (!drag || e.pointerId !== drag.pid) return;
+    if (!drag.on && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+    if (!drag.on) {
+      // auf Touch: senkrechtes Wischen in der Liste = scrollen, nicht ziehen
+      if (e.pointerType === 'touch' && Math.abs(e.clientY - drag.y) > Math.abs(e.clientX - drag.x) * 1.2 && insideWin(e)) { cleanup(); return; }
+      drag.on = true; ghost = document.createElement('img'); ghost.className = 'ghost'; ghost.src = drag.src; root.appendChild(ghost);
+    }
+    e.preventDefault(); ghost.style.left = e.clientX + 'px'; ghost.style.top = e.clientY + 'px'; ghost.style.opacity = insideWin(e) ? '.45' : '.95';
+  }
+  const insideWin = e => { const r = win.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; };
+  function dend(e) {
+    if (!drag || (e && e.pointerId !== drag.pid)) return;
+    const it = items.find(i => i.id === drag.id);
+    if (drag.on && e.type === 'pointerup' && !insideWin(e)) {
+      opts.onDrop && opts.onDrop(it, e.clientX, e.clientY, e);
+      document.dispatchEvent(new CustomEvent('moebel:drop', { detail: { item: it, clientX: e.clientX, clientY: e.clientY } }));
+      foot.textContent = it.name + ' platziert.';
+    } else if (!drag.on && e.type === 'pointerup') select(drag.id);
+    cleanup();
+  }
+  function cleanup() {
+    removeEventListener('pointermove', dmove); removeEventListener('pointerup', dend); removeEventListener('pointercancel', dend);
+    if (ghost) ghost.remove(); ghost = null; drag = null;
+  }
+  grid.addEventListener('keydown', e => { const t = e.target.closest('.tile'); if (t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); select(t.dataset.id); } });
+
+  // Fenster verschieben (Position gemerkt)
+  const bar = $('.bar');
+  function place(x, y) {
+    const w = win.offsetWidth; x = Math.max(4, Math.min(innerWidth - w - 4, x)); y = Math.max(4, Math.min(innerHeight - 44, y));
+    Object.assign(win.style, { left: x + 'px', top: y + 'px' });
+  }
+  const p0 = load('pos'); place(p0 ? p0.x : innerWidth - 316 - 16, p0 ? p0.y : 64);
+  let mv = null;
+  bar.addEventListener('pointerdown', e => {
+    if (e.target.closest('button') || e.button !== 0 || matchMedia('(max-width:640px)').matches) return;
+    const r = win.getBoundingClientRect(); mv = { dx: e.clientX - r.left, dy: e.clientY - r.top, pid: e.pointerId };
+    win.classList.add('drag'); bar.setPointerCapture(e.pointerId);
+  });
+  bar.addEventListener('pointermove', e => { if (mv && e.pointerId === mv.pid) place(e.clientX - mv.dx, e.clientY - mv.dy); });
+  const stop = e => { if (!mv || e.pointerId !== mv.pid) return; mv = null; win.classList.remove('drag');
+    const r = win.getBoundingClientRect(); save('pos', { x: r.left, y: r.top }); };
+  bar.addEventListener('pointerup', stop); bar.addEventListener('pointercancel', stop);
+  bar.addEventListener('dblclick', e => { if (!e.target.closest('button')) toggleMin(); });
+  addEventListener('resize', () => { const r = win.getBoundingClientRect(); place(r.left, r.top); });
+
+  function toggleMin(force) { st.min = force ?? !st.min; win.classList.toggle('min', st.min); save('min', st.min);
+    $('.min').textContent = st.min ? '+' : '−'; $('.min').setAttribute('aria-label', st.min ? 'Ausklappen' : 'Einklappen'); }
+  $('.min').addEventListener('click', () => toggleMin());
+  $('.x').addEventListener('click', () => api.hide());
+  root.addEventListener('keydown', e => { if (e.key === 'Escape') { if (st.sel) select(st.sel); else api.hide(); } });
+  toggleMin(st.min);
+
+  const api = {
+    el: host,
+    show() { host.hidden = false; }, hide() { host.hidden = true; opts.onClose && opts.onClose(); },
+    toggle() { host.hidden ? api.show() : api.hide(); },
+    get selected() { return items.find(i => i.id === st.sel) || null; },
+    clearSelection() { if (st.sel) select(st.sel); },
+    destroy() { cleanup(); host.remove(); },
+  };
+  render();
+  (opts.container || document.body).appendChild(host);
+  if (opts.hidden) api.hide();
+  return api;
+}
+
+if (typeof window !== 'undefined') window.MoebelPalette = { createMoebelPalette, thumbnail, DEFAULT_ITEMS };

@@ -2,14 +2,19 @@
  * Moebel-Palette — schwebendes Fenster mit Vorschaubildern fuer einen Grundriss-Editor.
  * Keine Abhaengigkeiten. Eigenes Shadow DOM, damit sich nichts mit dem Editor-CSS beisst.
  *
- *   import { createMoebelPalette } from './moebel-palette.js';
+ *   import { createMoebelPalette, itemsFromHouse } from './moebel-palette.js';
  *   const pal = createMoebelPalette({
- *     onPick(item)            { ... },   // Kachel angeklickt (item = null: Auswahl aufgehoben)
- *     onDrop(item, x, y, ev)  { ... },   // Kachel aus dem Fenster gezogen und losgelassen (Bildschirm-px)
+ *     extraItems: itemsFromHouse(houseJson),  // optional: eigene Objekte aus house.json (Kategorie "Projekt")
+ *     onPick(item)              { ... },   // Kachel angeklickt (item = null: Auswahl aufgehoben)
+ *     onDragMove(item, x, y)    { ... },   // waehrend dem Ziehen ausserhalb des Fensters (fuer eine Live-Vorschau)
+ *     onDragEnd(item, dropped)  { ... },   // Ziehen beendet (dropped = false: abgebrochen, Vorschau weg)
+ *     onDrop(item, x, y, ev)    { ... },   // Kachel aus dem Fenster gezogen und losgelassen (Bildschirm-px)
  *   });
- *   // alternativ: document.addEventListener('moebel:pick' | 'moebel:drop', e => e.detail)
+ *   // alternativ: document.addEventListener('moebel:pick' | 'moebel:drop' | 'moebel:dragmove', e => e.detail)
  *
- * item = { id, name, cat, w, d, h, parts }   Masse in Metern: w = Breite (x), d = Tiefe (z), h = Hoehe
+ * item = { id, name, cat, w, d, h, rot, parts }   Masse in Metern: w = Breite (x), d = Tiefe (z), h = Hoehe.
+ * Uebergeben wird immer die angepasste Variante: eigene Masse (B/T/H im Fenster) und Drehung rot (0/90/180/270,
+ * im Uhrzeigersinn von oben) sind schon eingerechnet; w/d sind die Masse nach der Drehung, parts ebenso.
  * Teile: {t:'b', x,y,z, w,d,h, c}  Quader     (x,z = hintere linke Ecke, y = Unterkante)
  *        {t:'c', x,y,z, r,h, c}    Zylinder   (x,z = Mitte)
  *        {t:'s', x,y,z, r, c}      Kugel      (x,y,z = Mitte)
@@ -182,80 +187,150 @@ function drawPlan(ctx, item, W, H, pad, ink) {   // Grundriss-Symbol: Sicht von 
   ctx.strokeRect(ox - .5, oz - .5, item.w * s + 1, item.d * s + 1); ctx.setLineDash([]); ctx.globalAlpha = 1;
 }
 
+// ---------------- Varianten: eigene Masse + Drehung ----------------
+const r2 = v => Math.round(v * 1000) / 1000;
+export function resizeItem(item, w, d, h) {
+  const sx = w / item.w, sz = d / item.d, sy = h / item.h;
+  const parts = item.parts.map(p => p.t === 'b'
+    ? { ...p, x: p.x * sx, z: p.z * sz, y: p.y * sy, w: p.w * sx, d: p.d * sz, h: p.h * sy }
+    : p.t === 'c' ? { ...p, x: p.x * sx, z: p.z * sz, y: p.y * sy, h: p.h * sy, r: p.r * Math.min(sx, sz) }
+    : { ...p, x: p.x * sx, z: p.z * sz, y: p.y * sy, r: p.r * Math.min(sx, sy, sz) });
+  return { ...item, w: r2(w), d: r2(d), h: r2(h), parts };
+}
+export function rotateItem(item, rot) {          // 90er-Schritte im Uhrzeigersinn (Draufsicht, Norden oben)
+  let it = item;
+  for (let k = 0; k < ((rot / 90) % 4 + 4) % 4; k++) {
+    const D = it.d;
+    it = { ...it, w: it.d, d: it.w, parts: it.parts.map(p => p.t === 'b'
+      ? { ...p, x: D - (p.z + p.d), z: p.x, w: p.d, d: p.w } : { ...p, x: D - p.z, z: p.x }) };
+  }
+  return { ...it, rot: ((rot % 360) + 360) % 360 };
+}
+export function variant(item, o = {}) {
+  const base = (o.w && o.d && o.h && (o.w !== item.w || o.d !== item.d || o.h !== item.h)) ? resizeItem(item, o.w, o.d, o.h) : item;
+  return rotateItem(base, o.rot || 0);
+}
+
+// ---------------- Projekt-Objekte aus house.json ----------------
+// Jedes "feature" eines Stockwerks wird ein Palette-Objekt (Kategorie "Projekt"), mit Theken-Look fuer style "counter".
+export function itemsFromHouse(spec, { cat = 'Projekt' } = {}) {
+  const out = [], levels = (spec && spec.building && spec.building.levels) || [];
+  for (const lv of levels) for (const f of ((lv.plan && lv.plan.features) || [])) {
+    if (f.type === 'ceiling' || !f.w || !f.d) continue;
+    const w = f.w, d = f.d, h = f.h || (f.type === 'column' ? (lv.height || 2.6) : 0.9);
+    let parts;
+    if (f.type === 'column') parts = [b(0, 0, 0, w, d, h, CONCRETE)];
+    else if (f.style === 'counter') parts = [b(0.03, 0, 0.03, w - 0.06, d - 0.06, h - 0.05, DARK), b(0, h - 0.05, 0, w, d, 0.05, WOOD)];
+    else if (/wasch|wama/i.test(f.id + f.label)) parts = [b(0, 0, 0, w, d, h, WHITE), b(0.05 * w / 0.6, h - 0.13, d, w * 0.83, 0.005, 0.1, '#c8ccd2')];
+    else parts = [b(0, 0, 0, w, d, h, '#e3e5e8')];
+    out.push({ id: lv.name + ':' + f.id, name: (f.label || f.id), sub: lv.name + (lv.role ? ' · ' + lv.role : ''), cat, w, d, h, parts,
+      source: { level: lv.name, feature: f.id, x: f.x, z: f.z } });
+  }
+  return out;
+}
+
+// ---------------- Vorschaubild ----------------
 const thumbCache = new Map();
+const sig = it => it.id + '|' + it.w + 'x' + it.d + 'x' + it.h + '|' + (it.rot || 0);
 export function thumbnail(item, { size = 72, mode = 'iso', ink = '#cfd6e2' } = {}) {
-  const dpr = Math.min(globalThis.devicePixelRatio || 1, 2), key = item.id + '|' + mode + '|' + size + '|' + dpr + '|' + ink;
+  const dpr = Math.min(globalThis.devicePixelRatio || 1, 2), key = sig(item) + '|' + mode + '|' + size + '|' + dpr + '|' + ink;
   if (thumbCache.has(key)) return thumbCache.get(key);
   const cv = document.createElement('canvas'); cv.width = cv.height = Math.round(size * dpr);
   const ctx = cv.getContext('2d'); ctx.scale(dpr, dpr);
   mode === 'plan' ? drawPlan(ctx, item, size, size, 8, ink) : drawIso(ctx, item, size, size, 6);
-  const url = cv.toDataURL('image/png'); thumbCache.set(key, url); return url;
+  const url = cv.toDataURL('image/png');
+  if (thumbCache.size > 400) thumbCache.delete(thumbCache.keys().next().value);
+  thumbCache.set(key, url); return url;
 }
 
 // ---------------- Fenster ----------------
 const CSS = `
 :host{all:initial}
-.win{--bg:#12151b;--panel:#171a21;--line:#2a2f3a;--fg:#e8ecf3;--dim:#8f98a8;--accent:#6ea8fe;--tile:#1b1f27;
-  position:fixed;z-index:2147483000;width:316px;max-width:calc(100vw - 16px);display:flex;flex-direction:column;
-  max-height:min(72vh,620px);background:color-mix(in srgb,var(--bg) 94%,transparent);color:var(--fg);
+.win{--bg:#12151b;--panel:#171a21;--line:#2a2f3a;--fg:#e8ecf3;--dim:#8f98a8;--accent:#6ea8fe;--tile:#1b1f27;--warm:#f2c26b;
+  position:fixed;z-index:2147483000;width:332px;max-width:calc(100vw - 16px);display:flex;flex-direction:column;
+  max-height:min(78vh,680px);background:color-mix(in srgb,var(--bg) 94%,transparent);color:var(--fg);
   font:12px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;border:1px solid var(--line);border-radius:12px;
   box-shadow:0 12px 32px rgba(0,0,0,.45);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);overflow:hidden}
-@media (prefers-color-scheme:light){.win.auto{--bg:#f7f7f5;--panel:#fff;--line:#d9dbe0;--fg:#1d2128;--dim:#6b7280;--tile:#eef0f3;--accent:#2f6fd6}}
-.win.light{--bg:#f7f7f5;--panel:#fff;--line:#d9dbe0;--fg:#1d2128;--dim:#6b7280;--tile:#eef0f3;--accent:#2f6fd6}
+@media (prefers-color-scheme:light){.win.auto{--bg:#f7f7f5;--panel:#fff;--line:#d9dbe0;--fg:#1d2128;--dim:#6b7280;--tile:#eef0f3;--accent:#2f6fd6;--warm:#b7791f}}
+.win.light{--bg:#f7f7f5;--panel:#fff;--line:#d9dbe0;--fg:#1d2128;--dim:#6b7280;--tile:#eef0f3;--accent:#2f6fd6;--warm:#b7791f}
 .bar{display:flex;align-items:center;gap:8px;padding:8px 8px 8px 12px;cursor:grab;user-select:none;touch-action:none;min-height:40px;box-sizing:border-box}
 .win.drag .bar{cursor:grabbing}
-.bar .t{flex:1;font-weight:600;font-size:12.5px;letter-spacing:.2px}
+.bar .t{flex:1;min-width:0;font-weight:600;font-size:12.5px;letter-spacing:.2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar .cur{color:var(--accent);font-weight:600;margin-left:6px}
+.win:not(.min) .bar .cur{display:none}
 .bar .t small{color:var(--dim);font-weight:400;margin-left:4px}
 .ib{font:inherit;color:var(--fg);background:transparent;border:1px solid transparent;border-radius:7px;min-width:30px;height:30px;cursor:pointer;line-height:1}
-.ib:hover{background:var(--tile)} .ib:focus-visible,.tile:focus-visible,.chip:focus-visible,input:focus-visible,.seg button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.ib:hover{background:var(--tile)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .win.min .content{display:none}
-.content{display:flex;flex-direction:column;min-height:0;border-top:1px solid var(--line)}
-.tools{display:flex;flex-direction:column;gap:8px;padding:10px 10px 8px}
+.content{flex:1 1 auto;display:flex;flex-direction:column;min-height:0;border-top:1px solid var(--line)}
+.tools{flex:none;display:flex;flex-direction:column;gap:8px;padding:10px 10px 8px}
 .row{display:flex;gap:6px;align-items:center}
-input{flex:1;min-width:0;font:inherit;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:7px 9px;min-height:32px;box-sizing:border-box}
+input{font:inherit;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:7px 9px;min-height:32px;box-sizing:border-box}
+input[type=search]{flex:1;min-width:0}
 .seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;flex:none}
 .seg button{font:inherit;font-size:11px;color:var(--dim);background:var(--panel);border:0;padding:0 9px;min-height:30px;cursor:pointer}
 .seg button[aria-pressed=true]{color:var(--fg);background:var(--tile);box-shadow:inset 0 -2px 0 var(--accent)}
 .chips{display:flex;flex-wrap:wrap;gap:5px}
 .chip{flex:none;font:inherit;font-size:11px;color:var(--dim);background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:4px 10px;cursor:pointer;min-height:28px}
 .chip[aria-pressed=true]{color:var(--fg);border-color:var(--accent)}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:6px;padding:2px 10px 10px;overflow:auto;min-height:0;overscroll-behavior:contain}
-.tile{display:flex;flex-direction:column;align-items:center;gap:2px;font:inherit;color:var(--fg);background:var(--tile);
-  border:1px solid var(--line);border-radius:9px;padding:6px 4px 6px;cursor:grab;touch-action:pan-y;text-align:center;user-select:none}
+.chip.sp{border-style:dashed}
+.grid{flex:1 1 auto;min-height:96px;display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:6px;padding:2px 10px 10px;overflow:auto;min-height:0;overscroll-behavior:contain}
+.tile{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px;font:inherit;color:var(--fg);background:var(--tile);
+  border:1px solid var(--line);border-radius:9px;padding:6px 4px 6px;cursor:grab;touch-action:pan-y;text-align:center;user-select:none;min-width:0}
 .tile:hover{border-color:color-mix(in srgb,var(--accent) 50%,var(--line))}
 .tile[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 16%,var(--tile))}
 .tile img{width:72px;height:72px;pointer-events:none}
 .tile .n{font-size:11.5px;font-weight:550;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tile .s{font-size:10px;color:var(--dim);font-variant-numeric:tabular-nums}
+.tile .s{font-size:10px;color:var(--dim);font-variant-numeric:tabular-nums;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tile .badge{position:absolute;top:4px;right:5px;font-size:11px;color:var(--warm);pointer-events:none}
+.tile .mod{position:absolute;top:4px;left:5px;font-size:9px;color:var(--accent);pointer-events:none;font-weight:600}
 .empty{grid-column:1/-1;color:var(--dim);padding:10px 2px}
-.foot{border-top:1px solid var(--line);padding:8px 10px;color:var(--dim);font-size:11px;display:flex;gap:8px;align-items:center;min-height:20px}
+.foot{flex:none;border-top:1px solid var(--line);padding:8px 10px;color:var(--dim);font-size:11px;min-height:20px}
 .foot b{color:var(--fg);font-weight:600}
+.sel{display:flex;gap:10px;align-items:flex-start}
+.sel img{flex:none;width:64px;height:64px;border-radius:8px;background:var(--tile)}
+.sel .info{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.sel .ttl{display:flex;gap:6px;align-items:baseline;min-width:0}
+.sel .ttl b{font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sel .ttl small{color:var(--dim);white-space:nowrap}
+.dims{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
+.dims label{display:flex;flex-direction:column;gap:2px;font-size:10px;color:var(--dim)}
+.dims input{width:100%;padding:5px 6px;min-height:30px;font-variant-numeric:tabular-nums;text-align:right}
+.acts{display:flex;gap:5px;flex-wrap:wrap}
+.acts button{font:inherit;font-size:11px;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:7px;min-height:30px;padding:0 9px;cursor:pointer}
+.acts button[aria-pressed=true]{color:var(--warm);border-color:color-mix(in srgb,var(--warm) 60%,var(--line))}
+.acts button:disabled{opacity:.45;cursor:default}
 .ghost{position:fixed;z-index:2147483001;pointer-events:none;width:64px;height:64px;transform:translate(-50%,-60%);opacity:.9;
   filter:drop-shadow(0 6px 10px rgba(0,0,0,.4))}
 @media (max-width:640px){
-  .win{left:8px!important;right:8px!important;top:auto!important;bottom:calc(8px + env(safe-area-inset-bottom,0px))!important;width:auto;max-width:none;max-height:52vh}
+  .win{left:8px!important;right:8px!important;top:auto!important;bottom:calc(8px + env(safe-area-inset-bottom,0px))!important;width:auto;max-width:none;max-height:58vh}
   .bar{cursor:default}
-  .grid{grid-template-columns:repeat(auto-fill,minmax(80px,1fr))}
+  .grid{grid-template-columns:repeat(auto-fill,minmax(84px,1fr))}
+  .sel img{width:52px;height:52px}
 }
 @media (prefers-reduced-motion:no-preference){.tile{transition:border-color .12s,background .12s}}
 `;
 
 export function createMoebelPalette(opts = {}) {
-  const items = opts.items || DEFAULT_ITEMS;
+  const items = [...(opts.extraItems || []), ...(opts.items || DEFAULT_ITEMS)];
+  const byId = Object.fromEntries(items.map(i => [i.id, i]));
   const store = opts.storageKey || 'moebelPalette';
   const host = document.createElement('div'); host.setAttribute('data-moebel-palette', '');
   const root = host.attachShadow({ mode: 'open' });
-  const cats = ['Alle', ...new Set(items.map(i => i.cat))];
   const load = k => { try { return JSON.parse(localStorage.getItem(store + '.' + k)); } catch (e) { return null; } };
   const save = (k, v) => { try { localStorage.setItem(store + '.' + k, JSON.stringify(v)); } catch (e) {} };
-  const st = { cat: load('cat') || 'Alle', mode: load('mode') || 'iso', q: '', sel: null, min: !!load('min') };
-  if (!cats.includes(st.cat)) st.cat = 'Alle';
+  const st = { cat: load('cat') || 'Alle', mode: load('mode') || 'iso', q: '', sel: null, min: !!load('min'),
+    over: load('over') || {}, fav: load('fav') || [], recent: load('recent') || [] };
+  const FAV = '★ Favoriten', REC = 'Zuletzt';
+  const baseCats = ['Alle', ...new Set(items.map(i => i.cat))];
+  const resolve = id => byId[id] ? variant(byId[id], st.over[id]) : null;
 
   root.innerHTML = `<style>${CSS}</style>
   <section class="win ${opts.theme === 'light' ? 'light' : opts.theme === 'dark' ? '' : 'auto'}" role="dialog" aria-label="Möbel & Objekte">
-    <div class="bar"><span class="t">${opts.title || 'Möbel & Objekte'}<small class="cnt"></small></span>
-      <button class="ib min" type="button" aria-label="Einklappen" title="Einklappen (Doppelklick auf Titel)">−</button>
-      <button class="ib x" type="button" aria-label="Schliessen" title="Schliessen (Esc)">✕</button></div>
+    <div class="bar"><span class="t"></span>
+      <button class="ib fold" type="button" aria-label="Einklappen" title="Einklappen (Doppelklick auf Titel)">−</button>
+      <button class="ib x" type="button" aria-label="Schliessen" title="Schliessen">✕</button></div>
     <div class="content">
       <div class="tools">
         <div class="row"><input type="search" placeholder="Suchen … (z. B. Bar, WC)" aria-label="Möbel suchen">
@@ -263,53 +338,127 @@ export function createMoebelPalette(opts = {}) {
         <div class="chips" role="group" aria-label="Kategorie"></div>
       </div>
       <div class="grid" role="list"></div>
-      <div class="foot" aria-live="polite">Klicken = wählen · in den Plan ziehen = platzieren</div>
+      <div class="foot" aria-live="polite"></div>
     </div>
   </section>`;
   const $ = s => root.querySelector(s);
-  const win = $('.win'), grid = $('.grid'), chips = $('.chips'), input = $('input'), foot = $('.foot');
+  const win = $('.win'), grid = $('.grid'), chips = $('.chips'), input = $('input[type=search]'), foot = $('.foot');
+  $('.bar .t').textContent = opts.title || 'Möbel & Objekte'; $('.bar .t').insertAdjacentHTML('beforeend', '<small class="cnt"></small><span class="cur"></span>');
   const ink = () => getComputedStyle(win).getPropertyValue('--fg').trim() || '#cfd6e2';
-  win.classList.toggle('min', st.min);
+  const HINT = 'Klicken = wählen · in den Plan ziehen = platzieren';
 
-  cats.forEach(c => { const bt = document.createElement('button'); bt.type = 'button'; bt.className = 'chip'; bt.textContent = c; bt.dataset.c = c;
-    bt.addEventListener('click', () => { st.cat = c; save('cat', c); render(); }); chips.appendChild(bt); });
+  function renderChips() {
+    const cats = [...(st.fav.length ? [FAV] : []), ...(st.recent.length ? [REC] : []), ...baseCats];
+    if (!cats.includes(st.cat)) st.cat = 'Alle';
+    chips.innerHTML = '';
+    cats.forEach(c => { const bt = document.createElement('button'); bt.type = 'button'; bt.className = 'chip' + (c === FAV || c === REC ? ' sp' : '');
+      bt.textContent = c; bt.dataset.c = c; bt.setAttribute('aria-pressed', String(c === st.cat));
+      bt.addEventListener('click', () => { st.cat = c; save('cat', c); render(); }); chips.appendChild(bt); });
+  }
   root.querySelectorAll('.seg button').forEach(bt => bt.addEventListener('click', () => { st.mode = bt.dataset.m; save('mode', st.mode); render(); }));
   input.addEventListener('input', () => { st.q = input.value.trim().toLowerCase(); render(); });
 
-  const dim = i => `${i.w.toFixed(2)} × ${i.d.toFixed(2)} m`;
+  const fmt = v => v.toFixed(2);
+  function listFor() {
+    const q = st.q, match = i => !q || (i.name + ' ' + i.cat + ' ' + i.id + ' ' + (i.sub || '')).toLowerCase().includes(q);
+    if (st.cat === FAV) return st.fav.map(id => byId[id]).filter(Boolean).filter(match);
+    if (st.cat === REC) return st.recent.map(id => byId[id]).filter(Boolean).filter(match);
+    return items.filter(i => (st.cat === 'Alle' || i.cat === st.cat) && match(i));
+  }
+  function tileFor(base, fg) {
+    const it = resolve(base.id), t = document.createElement('button');
+    t.type = 'button'; t.className = 'tile'; t.setAttribute('role', 'listitem'); t.dataset.id = base.id;
+    t.setAttribute('aria-pressed', String(st.sel === base.id));
+    t.title = `${it.name}${it.sub ? ' (' + it.sub + ')' : ''} — B ${fmt(it.w)} × T ${fmt(it.d)} × H ${fmt(it.h)} m`;
+    const img = new Image(); img.alt = ''; img.src = thumbnail(it, { mode: st.mode, ink: fg }); img.draggable = false;
+    const n = document.createElement('span'); n.className = 'n'; n.textContent = it.name;
+    const s = document.createElement('span'); s.className = 's'; s.textContent = it.sub ? it.sub.split(' · ')[0] + ' · ' + fmt(it.w) + '×' + fmt(it.d) : `${fmt(it.w)} × ${fmt(it.d)} m`;
+    t.append(img, n, s);
+    if (st.fav.includes(base.id)) t.insertAdjacentHTML('beforeend', '<span class="badge" aria-hidden="true">★</span>');
+    if (st.over[base.id]) t.insertAdjacentHTML('beforeend', '<span class="mod" title="angepasst" aria-hidden="true">●</span>');
+    return t;
+  }
   function render() {
-    chips.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', String(c.dataset.c === st.cat)));
+    renderChips();
     root.querySelectorAll('.seg button').forEach(bt => bt.setAttribute('aria-pressed', String(bt.dataset.m === st.mode)));
-    const list = items.filter(i => (st.cat === 'Alle' || i.cat === st.cat) && (!st.q || (i.name + ' ' + i.cat + ' ' + i.id).toLowerCase().includes(st.q)));
-    $('.cnt').textContent = `(${list.length})`;
-    grid.innerHTML = '';
+    const list = listFor(); $('.cnt').textContent = `(${list.length})`;
+    const keep = grid.scrollTop; grid.innerHTML = '';
     if (!list.length) { const e = document.createElement('div'); e.className = 'empty'; e.textContent = 'Nichts gefunden.'; grid.appendChild(e); }
-    const fg = ink();
-    for (const it of list) {
-      const t = document.createElement('button'); t.type = 'button'; t.className = 'tile'; t.setAttribute('role', 'listitem');
-      t.dataset.id = it.id; t.setAttribute('aria-pressed', String(st.sel === it.id));
-      t.title = `${it.name} — B ${it.w.toFixed(2)} × T ${it.d.toFixed(2)} × H ${it.h.toFixed(2)} m`;
-      const img = new Image(); img.alt = ''; img.src = thumbnail(it, { mode: st.mode, ink: fg }); img.draggable = false;
-      const n = document.createElement('span'); n.className = 'n'; n.textContent = it.name;
-      const s = document.createElement('span'); s.className = 's'; s.textContent = dim(it);
-      t.append(img, n, s); grid.appendChild(t);
-    }
+    const fg = ink(); for (const it of list) grid.appendChild(tileFor(it, fg));
+    grid.scrollTop = keep; renderFoot();
+  }
+  function refreshTile(id) {
+    const old = grid.querySelector('.tile[data-id="' + CSS_esc(id) + '"]'); if (old) old.replaceWith(tileFor(byId[id], ink()));
+  }
+  const CSS_esc = s => (globalThis.CSS && globalThis.CSS.escape) ? globalThis.CSS.escape(s) : s.replace(/["\\]/g, '\\$&');   // CSS hier = Stylesheet-Text
+
+  // Auswahl-Kasten: Vorschau, Masse, Drehen, Favorit, Standard
+  function renderFoot() {
+    const it = st.sel && resolve(st.sel);
+    $('.bar .cur').textContent = it ? '· ' + it.name : '';
+    if (!it) { foot.textContent = st.flash || HINT; st.flash = null; return; }
+    const o = st.over[st.sel] || {}, base = byId[st.sel], unrot = variant(base, { ...o, rot: 0 });
+    foot.innerHTML = `<div class="sel"><img alt=""><div class="info">
+      <div class="ttl"><b></b><small></small></div>
+      <div class="dims">
+        <label>Breite<input type="number" inputmode="decimal" step="0.05" min="0.05" max="20" data-k="w" aria-label="Breite in Metern"></label>
+        <label>Tiefe<input type="number" inputmode="decimal" step="0.05" min="0.05" max="20" data-k="d" aria-label="Tiefe in Metern"></label>
+        <label>Höhe<input type="number" inputmode="decimal" step="0.05" min="0.02" max="10" data-k="h" aria-label="Höhe in Metern"></label>
+      </div>
+      <div class="acts"><button type="button" data-a="rot" title="Drehen (R)">⟳ 90°</button>
+        <button type="button" data-a="fav" aria-pressed="${st.fav.includes(st.sel)}">${st.fav.includes(st.sel) ? '★' : '☆'} Favorit</button>
+        <button type="button" data-a="reset" ${st.over[st.sel] ? '' : 'disabled'}>Standard</button></div>
+    </div></div>`;
+    foot.querySelector('img').src = thumbnail(it, { mode: st.mode, size: 64, ink: ink() });
+    foot.querySelector('.ttl b').textContent = it.name;
+    foot.querySelector('.ttl small').textContent = (it.sub ? it.sub + ' · ' : '') + (it.rot ? it.rot + '°' : '') ;
+    foot.querySelectorAll('.dims input').forEach(inp => { inp.value = fmt(unrot[inp.dataset.k]); });
+  }
+  function setOver(id, patch) {
+    const base = byId[id], o = { w: base.w, d: base.d, h: base.h, rot: 0, ...(st.over[id] || {}), ...patch };
+    const isDefault = o.w === base.w && o.d === base.d && o.h === base.h && !o.rot;
+    if (isDefault) delete st.over[id]; else st.over[id] = o;
+    save('over', st.over); refreshTile(id);
+    if (st.sel === id) { const img = foot.querySelector('.sel img'), it = resolve(id);
+      if (img) img.src = thumbnail(it, { mode: st.mode, size: 64, ink: ink() });
+      const sm = foot.querySelector('.ttl small'); if (sm) sm.textContent = (it.sub ? it.sub + ' · ' : '') + (it.rot ? it.rot + '°' : '');
+      const rs = foot.querySelector('[data-a=reset]'); if (rs) rs.disabled = !st.over[id];
+      emitPick(); }
+  }
+  foot.addEventListener('change', e => {
+    const inp = e.target.closest('.dims input'); if (!inp || !st.sel) return;
+    let v = parseFloat(String(inp.value).replace(',', '.'));
+    if (!isFinite(v) || v <= 0) { renderFoot(); return; }
+    v = Math.min(20, Math.max(0.02, Math.round(v * 100) / 100)); inp.value = fmt(v);
+    setOver(st.sel, { [inp.dataset.k]: v });
+  });
+  foot.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('.dims input')) e.target.blur(); });
+  foot.addEventListener('click', e => {
+    const a = e.target.closest('[data-a]'); if (!a || !st.sel) return;
+    if (a.dataset.a === 'rot') rotateSel();
+    if (a.dataset.a === 'fav') { const i = st.fav.indexOf(st.sel); i >= 0 ? st.fav.splice(i, 1) : st.fav.unshift(st.sel); save('fav', st.fav);
+      if (st.cat === FAV && !st.fav.length) st.cat = 'Alle'; render(); }
+    if (a.dataset.a === 'reset') { delete st.over[st.sel]; save('over', st.over); refreshTile(st.sel); renderFoot(); emitPick(); }
+  });
+  function rotateSel() { if (!st.sel) return; const o = st.over[st.sel] || {}; setOver(st.sel, { rot: ((o.rot || 0) + 90) % 360 }); }
+  function remember(id) { st.recent = [id, ...st.recent.filter(x => x !== id)].slice(0, 8); save('recent', st.recent); }
+
+  function emitPick() {
+    const it = st.sel ? resolve(st.sel) : null;
+    opts.onPick && opts.onPick(it);
+    document.dispatchEvent(new CustomEvent('moebel:pick', { detail: { item: it } }));
   }
   function select(id) {
     st.sel = st.sel === id ? null : id;
     grid.querySelectorAll('.tile').forEach(t => t.setAttribute('aria-pressed', String(t.dataset.id === st.sel)));
-    const it = items.find(i => i.id === st.sel) || null;
-    foot.innerHTML = it ? `<span><b></b> · B ${it.w.toFixed(2)} × T ${it.d.toFixed(2)} × H ${it.h.toFixed(2)} m</span>` : 'Klicken = wählen · in den Plan ziehen = platzieren';
-    if (it) foot.querySelector('b').textContent = it.name;
-    opts.onPick && opts.onPick(it);
-    document.dispatchEvent(new CustomEvent('moebel:pick', { detail: { item: it } }));
+    renderFoot(); emitPick();
   }
 
   // Kachel: Klick = waehlen, Ziehen aus dem Fenster = platzieren
   let drag = null, ghost = null;
   grid.addEventListener('pointerdown', e => {
     const t = e.target.closest('.tile'); if (!t || e.button !== 0) return;
-    drag = { id: t.dataset.id, x: e.clientX, y: e.clientY, pid: e.pointerId, on: false, src: t.querySelector('img').src };
+    drag = { id: t.dataset.id, x: e.clientX, y: e.clientY, pid: e.pointerId, on: false, out: false };
     addEventListener('pointermove', dmove, { passive: false }); addEventListener('pointerup', dend); addEventListener('pointercancel', dend);
   });
   function dmove(e) {
@@ -318,26 +467,41 @@ export function createMoebelPalette(opts = {}) {
     if (!drag.on) {
       // auf Touch: senkrechtes Wischen in der Liste = scrollen, nicht ziehen
       if (e.pointerType === 'touch' && Math.abs(e.clientY - drag.y) > Math.abs(e.clientX - drag.x) * 1.2 && insideWin(e)) { cleanup(); return; }
-      drag.on = true; ghost = document.createElement('img'); ghost.className = 'ghost'; ghost.src = drag.src; root.appendChild(ghost);
+      drag.on = true; drag.item = resolve(drag.id);
+      ghost = document.createElement('img'); ghost.className = 'ghost'; ghost.src = thumbnail(drag.item, { mode: st.mode, ink: ink() }); root.appendChild(ghost);
     }
-    e.preventDefault(); ghost.style.left = e.clientX + 'px'; ghost.style.top = e.clientY + 'px'; ghost.style.opacity = insideWin(e) ? '.45' : '.95';
+    e.preventDefault(); ghost.style.left = e.clientX + 'px'; ghost.style.top = e.clientY + 'px';
+    const out = !insideWin(e); ghost.style.opacity = out ? (opts.onDragMove ? '.35' : '.95') : '.45';
+    if (out) { drag.out = true; opts.onDragMove && opts.onDragMove(drag.item, e.clientX, e.clientY);
+      document.dispatchEvent(new CustomEvent('moebel:dragmove', { detail: { item: drag.item, clientX: e.clientX, clientY: e.clientY } })); }
+    else if (drag.out) { drag.out = false; opts.onDragEnd && opts.onDragEnd(drag.item, false); }
   }
   const insideWin = e => { const r = win.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; };
   function dend(e) {
     if (!drag || (e && e.pointerId !== drag.pid)) return;
-    const it = items.find(i => i.id === drag.id);
-    if (drag.on && e.type === 'pointerup' && !insideWin(e)) {
+    const dropped = drag.on && e.type === 'pointerup' && !insideWin(e);
+    if (drag.on) opts.onDragEnd && opts.onDragEnd(drag.item, dropped);
+    if (dropped) {
+      const it = drag.item; remember(drag.id);
       opts.onDrop && opts.onDrop(it, e.clientX, e.clientY, e);
       document.dispatchEvent(new CustomEvent('moebel:drop', { detail: { item: it, clientX: e.clientX, clientY: e.clientY } }));
-      foot.textContent = it.name + ' platziert.';
-    } else if (!drag.on && e.type === 'pointerup') select(drag.id);
+      if (!st.sel) { st.flash = it.name + ' platziert.'; renderFoot(); }
+      if (st.cat === REC) render(); else renderChips();
+    } else if (!drag.on && e.type === 'pointerup') { if (st.sel !== drag.id) remember(drag.id); select(drag.id); renderChips(); }
     cleanup();
   }
   function cleanup() {
     removeEventListener('pointermove', dmove); removeEventListener('pointerup', dend); removeEventListener('pointercancel', dend);
     if (ghost) ghost.remove(); ghost = null; drag = null;
   }
-  grid.addEventListener('keydown', e => { const t = e.target.closest('.tile'); if (t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); select(t.dataset.id); } });
+  grid.addEventListener('keydown', e => {
+    const t = e.target.closest('.tile'); if (!t) return;
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(t.dataset.id); return; }
+    const tiles = [...grid.querySelectorAll('.tile')], i = tiles.indexOf(t);
+    const cols = Math.max(1, Math.round(grid.clientWidth / (t.offsetWidth + 6)));
+    const j = { ArrowRight: i + 1, ArrowLeft: i - 1, ArrowDown: i + cols, ArrowUp: i - cols }[e.key];
+    if (j !== undefined && tiles[j]) { e.preventDefault(); tiles[j].focus(); }
+  });
 
   // Fenster verschieben (Position gemerkt)
   const bar = $('.bar');
@@ -345,7 +509,6 @@ export function createMoebelPalette(opts = {}) {
     const w = win.offsetWidth; x = Math.max(4, Math.min(innerWidth - w - 4, x)); y = Math.max(4, Math.min(innerHeight - 44, y));
     Object.assign(win.style, { left: x + 'px', top: y + 'px' });
   }
-  const p0 = load('pos'); place(p0 ? p0.x : innerWidth - 316 - 16, p0 ? p0.y : 64);
   let mv = null;
   bar.addEventListener('pointerdown', e => {
     if (e.target.closest('button') || e.button !== 0 || matchMedia('(max-width:640px)').matches) return;
@@ -360,24 +523,34 @@ export function createMoebelPalette(opts = {}) {
   addEventListener('resize', () => { const r = win.getBoundingClientRect(); place(r.left, r.top); });
 
   function toggleMin(force) { st.min = force ?? !st.min; win.classList.toggle('min', st.min); save('min', st.min);
-    $('.min').textContent = st.min ? '+' : '−'; $('.min').setAttribute('aria-label', st.min ? 'Ausklappen' : 'Einklappen'); }
-  $('.min').addEventListener('click', () => toggleMin());
+    $('.fold').textContent = st.min ? '+' : '−'; $('.fold').setAttribute('aria-label', st.min ? 'Ausklappen' : 'Einklappen'); }
+  $('.fold').addEventListener('click', () => toggleMin());
   $('.x').addEventListener('click', () => api.hide());
-  root.addEventListener('keydown', e => { if (e.key === 'Escape') { if (st.sel) select(st.sel); else api.hide(); } });
-  toggleMin(st.min);
+  root.addEventListener('keydown', e => {
+    const inField = e.composedPath()[0].tagName === 'INPUT';
+    if (e.key === 'Escape') { if (inField) e.composedPath()[0].blur(); else if (st.sel) select(st.sel); else api.hide(); }
+    if (!inField && e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey) rotateSel();
+  });
 
   const api = {
     el: host,
     show() { host.hidden = false; }, hide() { host.hidden = true; opts.onClose && opts.onClose(); },
     toggle() { host.hidden ? api.show() : api.hide(); },
-    get selected() { return items.find(i => i.id === st.sel) || null; },
+    get visible() { return !host.hidden; },
+    minimize(on = true) { toggleMin(!!on); },   // z. B. am Handy nach dem Waehlen einklappen, damit der Plan frei ist
+    get minimized() { return st.min; },
+    get selected() { return st.sel ? resolve(st.sel) : null; },
+    select(id) { if (byId[id] && st.sel !== id) select(id); },
     clearSelection() { if (st.sel) select(st.sel); },
+    rotate: rotateSel,                     // dreht das gewaehlte Objekt um 90° (auch per R im Fenster)
+    resolve,                               // id -> angepasste Variante
     destroy() { cleanup(); host.remove(); },
   };
-  render();
+  render(); toggleMin(st.min);
   (opts.container || document.body).appendChild(host);
+  const p0 = load('pos'); place(p0 ? p0.x : innerWidth - win.offsetWidth - 16, p0 ? p0.y : 64);
   if (opts.hidden) api.hide();
   return api;
 }
 
-if (typeof window !== 'undefined') window.MoebelPalette = { createMoebelPalette, thumbnail, DEFAULT_ITEMS };
+if (typeof window !== 'undefined') window.MoebelPalette = { createMoebelPalette, thumbnail, itemsFromHouse, variant, DEFAULT_ITEMS };

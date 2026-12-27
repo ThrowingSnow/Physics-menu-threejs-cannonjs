@@ -5,63 +5,243 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Möbel-Palette Demo</title>
 <style>
-  :root{--bg:#0f1115;--fg:#e8ecf3;--dim:#8f98a8;--line:#232833}
-  html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:13px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-  canvas{display:block;width:100%;height:100%;touch-action:none}
-  .hint{position:fixed;left:12px;top:12px;max-width:min(360px,calc(100vw - 24px));color:var(--dim);background:#12151bcc;border:1px solid var(--line);
-    border-radius:10px;padding:8px 11px}
-  .hint b{color:var(--fg)}
-  button.open{position:fixed;left:12px;bottom:12px;font:inherit;color:var(--fg);background:#1a1d24;border:1px solid var(--line);border-radius:8px;padding:8px 12px;cursor:pointer}
+  :root{--bg:#0f1115;--fg:#e8ecf3;--dim:#8f98a8;--line:#232833;--accent:#6ea8fe;--panel:#12151bdd}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:13px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+  canvas{display:block;width:100vw;height:100vh;touch-action:none}
+  .top{position:fixed;left:12px;top:12px;right:12px;display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;pointer-events:none}
+  .top > *{pointer-events:auto}
+  .lvls{display:flex;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  .lvls button{font:inherit;font-size:12px;color:var(--dim);background:transparent;border:0;padding:0 12px;min-height:36px;cursor:pointer}
+  .lvls button[aria-pressed=true]{color:var(--fg);box-shadow:inset 0 -2px 0 var(--accent);background:#1a1f29}
+  .btn{font:inherit;font-size:12px;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:0 12px;min-height:38px;cursor:pointer}
+  .btn:disabled{opacity:.4;cursor:default}
+  button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+  .status{position:fixed;left:12px;bottom:12px;max-width:min(440px,calc(100vw - 24px));color:var(--dim);background:var(--panel);
+    border:1px solid var(--line);border-radius:10px;padding:8px 11px;font-size:12px}
+  .status b{color:var(--fg)}
+  .status kbd{font:inherit;font-size:11px;color:var(--fg);border:1px solid var(--line);border-radius:4px;padding:0 4px}
+  .sel{position:fixed;display:none;gap:6px;transform:translate(-50%,-100%);padding-bottom:10px}
+  .sel button{font:inherit;font-size:12px;color:var(--fg);background:#1a1d24;border:1px solid var(--line);border-radius:8px;min-height:34px;min-width:38px;padding:0 10px;cursor:pointer;
+    box-shadow:0 6px 16px rgba(0,0,0,.35)}
+  @media (max-width:640px){ .status{bottom:auto;top:58px;font-size:11px} .hide-m{display:none} }
 </style>
 </head>
 <body>
-<canvas id="plan"></canvas>
-<div class="hint"><b>Demo-Grundriss.</b> Möbel aus dem Fenster in den Plan ziehen, oder eins wählen und in den Plan tippen. Raster 5 cm, 1 Feld = 1 m.</div>
-<button class="open" type="button" id="open">Möbel (M)</button>
+<canvas id="plan" aria-label="Grundriss"></canvas>
+<div class="top">
+  <div class="lvls" id="lvls" role="group" aria-label="Stockwerk"></div>
+  <button class="btn" type="button" id="open" title="Möbel-Fenster (M)">Möbel</button>
+  <button class="btn" type="button" id="undo" title="Rückgängig (Ctrl+Z)" disabled>↶</button>
+</div>
+<div class="status" id="status" aria-live="polite"></div>
+<div class="sel" id="selbar" role="toolbar" aria-label="Auswahl">
+  <button type="button" data-a="rot" title="Drehen (R)">⟳</button>
+  <button type="button" data-a="dup" title="Duplizieren (D)">⧉</button>
+  <button type="button" data-a="del" title="Löschen (Entf)">🗑</button>
+</div>
 <script type="module">
-import { createMoebelPalette, thumbnail } from './moebel-palette.js';
+import { createMoebelPalette, thumbnail, itemsFromHouse, rotateItem } from './moebel-palette.js';
 
+// ---- Haus laden (lokal: ../house.json, im Artifact: house.json) ----
+async function loadHouse(){
+  for (const u of ['house.json', '../house.json']) { try { const r = await fetch(u); if (r.ok) return await r.json(); } catch (e) {} }
+  return null;
+}
+const house = await loadHouse();
+const B = house ? house.building : null;
+const LEVELS = B ? B.levels.filter(l => l.plan && l.plan.rooms) : [{ name: 'EG', role: 'Demo', plan: { rooms: [] } }];
+const fp = lv => { const f = lv.footprint || (B && B.default_footprint) || { width_x: 6.8, depth_z: 8.4 }; return { W: f.width_x, D: f.depth_z }; };
+const T = B ? B.wall_exterior_thickness : 0.3;
+
+// ---- Zustand ----
 const cv = document.getElementById('plan'), ctx = cv.getContext('2d');
-const placed = [];            // {item, x, z} in Metern
-const view = { s: 60, ox: 0, oz: 0 };   // px pro Meter
-let armed = null;
+const S = { lvl: LEVELS.find(l => l.name === 'EG') ? 'EG' : LEVELS[0].name, s: 60, ox: 0, oy: 0, armed: null, hover: null, ghost: null, sel: null };
+let placed = [];        // {uid, lvl, item, x, z}  (x Ost, z Nord, Hausmeter, linke untere Ecke)
+let uid = 1; const undo = [];
+const projItems = house ? itemsFromHouse(house) : [];
+for (const it of projItems) placed.push({ uid: uid++, lvl: it.source.level, item: it, x: it.source.x, z: it.source.z, bestand: true });
 
-function resize(){ const d = Math.min(devicePixelRatio, 2); cv.width = innerWidth * d; cv.height = innerHeight * d; ctx.setTransform(d,0,0,d,0,0);
-  view.ox = innerWidth / 2 - 3.4 * view.s; view.oz = innerHeight / 2 - 4.2 * view.s; draw(); }
-const toM = (px, py) => ({ x: (px - view.ox) / view.s, z: (py - view.oz) / view.s });
-const snap = v => Math.round(v / 0.05) * 0.05;
-const imgs = {};
+const snap = v => +(Math.round(v / 0.05) * 0.05).toFixed(2);
+const lv = () => LEVELS.find(l => l.name === S.lvl);
+// Ausschnitt: Fussabdruck + alle Raeume (Nische/Outdoor ragen raus), frei vom Paletten-Fenster
+function extents(){
+  const L = lv(), { W, D } = fp(L); let x0 = 0, x1 = W, z0 = 0, z1 = D;
+  for (const r of L.plan.rooms) { x0 = Math.min(x0, r.x); x1 = Math.max(x1, r.x + r.w); z0 = Math.min(z0, r.z); z1 = Math.max(z1, r.z + r.d); }
+  return { x0, x1, z0, z1 };
+}
+function fit(){
+  const e = extents(), mob = innerWidth < 640, m = mob ? 14 : 48, top = mob ? 104 : 66;
+  const pw = (typeof pal !== 'undefined' && pal.visible) ? pal.el.shadowRoot.querySelector('.win').getBoundingClientRect() : null;
+  const right = (!mob && pw && pw.left > innerWidth / 2) ? innerWidth - pw.left + 12 : 0;
+  const bottom = mob ? (pw ? innerHeight - pw.top + 8 : 16) : 48;
+  const aw = innerWidth - 2 * m - right, ah = Math.max(80, innerHeight - top - bottom);
+  S.s = Math.max(14, Math.min(aw / (e.x1 - e.x0), ah / (e.z1 - e.z0)));
+  // Bildschirm: x = ox + x*s, y = oy + (D - z)*s
+  const D = fp(lv()).D;
+  S.ox = m + (aw - (e.x1 - e.x0) * S.s) / 2 - e.x0 * S.s;
+  S.oy = top + (ah - (e.z1 - e.z0) * S.s) / 2 - (D - e.z1) * S.s;
+}
+// Hausmeter <-> Bildschirm (Norden oben)
+const toScr = (x, z) => [S.ox + x * S.s, S.oy + (fp(lv()).D - z) * S.s];
+const toHouse = (px, py) => ({ x: (px - S.ox) / S.s, z: fp(lv()).D - (py - S.oy) / S.s });
+function rectScr(x, z, w, d){ const [a, b] = toScr(x, z + d); return [a, b, w * S.s, d * S.s]; }
+
+// ---- Zeichnen ----
+const imgs = new Map();
+function imgFor(item){
+  const k = item.id + item.w + 'x' + item.d + 'x' + item.h + 'r' + (item.rot || 0);
+  if (!imgs.has(k)) { const im = new Image(); im.onload = draw; im.src = thumbnail(item, { mode: 'plan', size: 256, ink: '#e8ecf3' }); imgs.set(k, im); }
+  return imgs.get(k);
+}
+const rgb = c => 'rgb(' + c.map(v => Math.round(v * 255)).join(',') + ')';
 function draw(){
+  const d = Math.min(devicePixelRatio, 2); ctx.setTransform(d, 0, 0, d, 0, 0);
   ctx.clearRect(0, 0, innerWidth, innerHeight);
-  ctx.strokeStyle = '#1b2029'; ctx.lineWidth = 1;
-  for (let x = -20; x <= 20; x++) { ctx.beginPath(); ctx.moveTo(view.ox + x*view.s, 0); ctx.lineTo(view.ox + x*view.s, innerHeight); ctx.stroke(); }
-  for (let z = -20; z <= 20; z++) { ctx.beginPath(); ctx.moveTo(0, view.oz + z*view.s); ctx.lineTo(innerWidth, view.oz + z*view.s); ctx.stroke(); }
-  ctx.fillStyle = '#c8b89a'; const W = 6.8, D = 8.4, t = 0.3;     // Aussenwaende
-  [[0,0,W,t],[0,D-t,W,t],[0,0,t,D],[W-t,0,t,D]].forEach(([x,z,w,d]) => ctx.fillRect(view.ox+x*view.s, view.oz+z*view.s, w*view.s, d*view.s));
-  for (const p of placed) {
-    const k = p.item.id; if (!imgs[k]) { imgs[k] = new Image(); imgs[k].onload = draw; imgs[k].src = thumbnail(p.item, { mode: 'plan', size: 256, ink: '#e8ecf3' }); }
-    const w = p.item.w * view.s, d = p.item.d * view.s, x = view.ox + p.x * view.s - w/2, z = view.oz + p.z * view.s - d/2;
-    ctx.fillStyle = 'rgba(110,168,254,.10)'; ctx.fillRect(x, z, w, d);
-    if (imgs[k].complete) { const m = Math.max(w, d) / (256 - 16) * 256; ctx.drawImage(imgs[k], x + w/2 - m/2, z + d/2 - m/2, m, m); }
-    ctx.strokeStyle = '#6ea8fe'; ctx.strokeRect(x, z, w, d);
-    ctx.fillStyle = '#e8ecf3'; ctx.font = '11px system-ui'; ctx.fillText(p.item.name, x, z - 4);
+  const L = lv(), { W, D } = fp(L), s = S.s;
+  // Raster: 1 m fein
+  ctx.strokeStyle = '#181c24'; ctx.lineWidth = 1;
+  for (let x = -30; x <= 40; x++) { const [px] = toScr(x, 0); ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, innerHeight); ctx.stroke(); }
+  for (let z = -30; z <= 40; z++) { const [, py] = toScr(0, z); ctx.beginPath(); ctx.moveTo(0, py); ctx.lineTo(innerWidth, py); ctx.stroke(); }
+  // Raeume
+  ctx.font = '600 11px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const r of L.plan.rooms) {
+    const [x, y, w, h] = rectScr(r.x, r.z, r.w, r.d);
+    ctx.fillStyle = r.color ? rgb(r.color) : '#555'; ctx.globalAlpha = 0.16; ctx.fillRect(x, y, w, h); ctx.globalAlpha = 1;
   }
+  // Aussenwand
+  ctx.fillStyle = '#d9cdb4';
+  for (const [x, z, w, dd] of [[0, 0, W, T], [0, D - T, W, T], [0, 0, T, D], [W - T, 0, T, D]]) ctx.fillRect(...rectScr(x, z, w, dd));
+  // Innenwaende mit Tueroeffnungen
+  const ti = B ? B.wall_interior_thickness : 0.12;
+  for (const p of (L.plan.partitions || [])) {
+    const gaps = (p.openings || []).map(o => [o.from, o.to]).sort((a, b) => a[0] - b[0]); let a = p.from;
+    const seg = (f, t) => { if (t - f < 0.01) return; ctx.fillStyle = '#b9ae98';
+      if (p.axis === 'x') ctx.fillRect(...rectScr(f, p.at - ti / 2, t - f, ti)); else ctx.fillRect(...rectScr(p.at - ti / 2, f, ti, t - f)); };
+    for (const [f, t] of gaps) { seg(a, f); a = t; } seg(a, p.to);
+  }
+  // Treppe + Stuetzen
+  if (B && B.stair_core && L.plan.stair !== null) { const sc = (L.plan.stair && L.plan.stair.x !== undefined) ? L.plan.stair : B.stair_core;
+    const [cx, cy] = toScr(sc.x + sc.w / 2, sc.z + sc.d / 2); ctx.strokeStyle = '#8f98a8'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(cx, cy, Math.min(sc.w, sc.d) / 2 * s, 0, 7); ctx.stroke(); ctx.beginPath(); ctx.arc(cx, cy, 0.08 * s, 0, 7); ctx.stroke();
+    for (let k = 0; k < 12; k++) { const a = k / 12 * Math.PI * 2; ctx.beginPath(); ctx.moveTo(cx + Math.cos(a) * 0.08 * s, cy + Math.sin(a) * 0.08 * s);
+      ctx.lineTo(cx + Math.cos(a) * Math.min(sc.w, sc.d) / 2 * s, cy + Math.sin(a) * Math.min(sc.w, sc.d) / 2 * s); ctx.stroke(); } }
+  if (B && L.name !== 'UG') for (const c of (B.columns || [])) { ctx.fillStyle = '#a9a69f'; ctx.fillRect(...rectScr(c.x, c.z, c.w, c.d)); }
+  // Raum-Namen
+  ctx.fillStyle = 'rgba(232,236,243,.45)';
+  for (const r of L.plan.rooms) { const [x, y, w, h] = rectScr(r.x, r.z, r.w, r.d); if (w > 50 && h > 24) ctx.fillText(r.label || r.id, x + w / 2, y + h / 2); }
+  // Objekte
+  ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  for (const p of placed.filter(p => p.lvl === S.lvl)) drawItem(p, p.uid === S.sel ? 'sel' : 'n');
+  if (S.ghost) drawItem(S.ghost, 'ghost');
+  // Massstab 1 m
+  if (innerWidth >= 640) { const [bx] = toScr(extents().x1, 0); ctx.fillStyle = '#8f98a8'; ctx.fillRect(bx - s, innerHeight - 30, s, 3); ctx.font = '11px system-ui'; ctx.textAlign = 'right'; ctx.fillText('1 m', bx, innerHeight - 36); ctx.textAlign = 'left'; }
+  placeSelBar();
 }
-function put(item, px, py){
-  const r = cv.getBoundingClientRect(), m = toM(px - r.left, py - r.top);
-  placed.push({ item, x: snap(m.x), z: snap(m.z) }); draw();
+function drawItem(p, mode){
+  const it = p.item, [x, y, w, h] = rectScr(p.x, p.z, it.w, it.d);
+  ctx.save(); ctx.globalAlpha = mode === 'ghost' ? 0.6 : 1;
+  ctx.fillStyle = mode === 'sel' ? 'rgba(110,168,254,.18)' : 'rgba(18,21,27,.55)'; ctx.fillRect(x, y, w, h);
+  const im = imgFor(it); if (im.complete && im.naturalWidth) { const k = Math.max(w, h) / (256 - 16) * 256; ctx.drawImage(im, x + w / 2 - k / 2, y + h / 2 - k / 2, k, k); }
+  ctx.lineWidth = mode === 'sel' ? 2 : 1; ctx.strokeStyle = mode === 'n' ? (p.bestand ? 'rgba(242,194,107,.75)' : 'rgba(110,168,254,.7)') : '#6ea8fe';
+  if (mode === 'ghost') ctx.setLineDash([5, 3]); ctx.strokeRect(x + .5, y + .5, w - 1, h - 1); ctx.setLineDash([]);
+  if (mode !== 'n' || w > 60) {
+    ctx.font = (mode === 'n' ? '' : '600 ') + '11px system-ui'; ctx.fillStyle = '#e8ecf3';
+    const lbl = mode === 'n' ? it.name : `${it.name}  ${it.w.toFixed(2)} × ${it.d.toFixed(2)} m`;
+    ctx.fillText(lbl, x, y - 5);
+  }
+  ctx.restore();
 }
 
+// ---- Platzieren / Auswahl ----
+function centered(item, px, py){ const m = toHouse(px, py); return { x: snap(m.x - item.w / 2), z: snap(m.z - item.d / 2) }; }
+function snapshot(){ undo.push(JSON.stringify({ placed, uid })); if (undo.length > 60) undo.shift(); document.getElementById('undo').disabled = false; }
+function put(item, px, py){
+  snapshot(); const c = centered(item, px, py); const p = { uid: uid++, lvl: S.lvl, item, ...c };
+  placed.push(p); S.sel = p.uid; draw(); status();
+}
+function hit(px, py){ const m = toHouse(px, py);
+  return [...placed].reverse().find(p => p.lvl === S.lvl && m.x >= p.x && m.x <= p.x + p.item.w && m.z >= p.z && m.z <= p.z + p.item.d); }
+const selected = () => placed.find(p => p.uid === S.sel);
+function rotSel(){ const p = selected(); if (!p) return; snapshot();
+  const cx = p.x + p.item.w / 2, cz = p.z + p.item.d / 2; p.item = rotateItem(p.item, 90); p.x = snap(cx - p.item.w / 2); p.z = snap(cz - p.item.d / 2); draw(); status(); }
+function delSel(){ const p = selected(); if (!p) return; snapshot(); placed = placed.filter(q => q !== p); S.sel = null; draw(); status(); }
+function dupSel(){ const p = selected(); if (!p) return; snapshot(); const q = { ...p, uid: uid++, bestand: false, x: snap(p.x + 0.3), z: snap(p.z - 0.3) }; placed.push(q); S.sel = q.uid; draw(); status(); }
+function doUndo(){ const u = undo.pop(); if (!u) return; ({ placed, uid } = JSON.parse(u)); S.sel = null; document.getElementById('undo').disabled = !undo.length; draw(); status(); }
+
+const selbar = document.getElementById('selbar');
+function placeSelBar(){
+  const p = selected(); if (!p || p.lvl !== S.lvl || S.drag) { selbar.style.display = 'none'; return; }
+  const [x, y, w] = rectScr(p.x, p.z, p.item.w, p.item.d); selbar.style.display = 'flex';
+  selbar.style.left = Math.max(70, Math.min(innerWidth - 70, x + w / 2)) + 'px'; selbar.style.top = Math.max(84, y - 16) + 'px';
+}
+selbar.addEventListener('click', e => { const a = e.target.closest('[data-a]'); if (!a) return; ({ rot: rotSel, del: delSel, dup: dupSel })[a.dataset.a](); });
+
+const statusEl = document.getElementById('status');
+function status(){
+  const p = selected();
+  if (S.armed) statusEl.innerHTML = `<b></b> platzieren: in den Plan tippen. <span class="hide-m"><kbd>R</kbd> drehen · <kbd>Esc</kbd> fertig</span>`;
+  else if (p) statusEl.innerHTML = `<b></b> · ${p.item.w.toFixed(2)} × ${p.item.d.toFixed(2)} × ${p.item.h.toFixed(2)} m${p.bestand ? ' · Bestand' : ''} <span class="hide-m">· ziehen = verschieben · <kbd>R</kbd> · <kbd>Entf</kbd> · <kbd>D</kbd></span>`;
+  else statusEl.innerHTML = 'Objekt aus dem Möbel-Fenster in den Plan ziehen, oder dort wählen und in den Plan tippen. Raster 5 cm. <span style="color:#f2c26b">Gelb</span> = Bestand aus house.json.';
+  const b = statusEl.querySelector('b'); if (b) b.textContent = S.armed ? S.armed.name : p.item.name;
+}
+
+// ---- Zeiger auf dem Plan ----
+cv.addEventListener('pointerdown', e => {
+  if (S.armed) return;
+  const p = hit(e.clientX, e.clientY); S.sel = p ? p.uid : null;
+  if (p) { const m = toHouse(e.clientX, e.clientY); S.drag = { p, dx: m.x - p.x, dz: m.z - p.z, moved: false, pid: e.pointerId }; cv.setPointerCapture(e.pointerId); }
+  draw(); status();
+});
+cv.addEventListener('pointermove', e => {
+  if (S.drag && e.pointerId === S.drag.pid) {
+    const m = toHouse(e.clientX, e.clientY), p = S.drag.p;
+    if (!S.drag.moved) { snapshot(); S.drag.moved = true; }
+    p.x = snap(m.x - S.drag.dx); p.z = snap(m.z - S.drag.dz); draw(); return;
+  }
+  if (S.armed && e.pointerType !== 'touch') { S.ghost = { item: S.armed, ...centered(S.armed, e.clientX, e.clientY) }; draw(); }
+});
+cv.addEventListener('pointerup', e => {
+  if (S.drag && e.pointerId === S.drag.pid) { S.drag = null; draw(); return; }
+  if (S.armed) put(S.armed, e.clientX, e.clientY);
+});
+cv.addEventListener('pointerleave', () => { if (S.ghost && S.armed) { S.ghost = null; draw(); } });
+
+// ---- Palette ----
 const pal = createMoebelPalette({
-  theme: 'dark',
-  onPick: item => { armed = item; cv.style.cursor = item ? 'copy' : ''; },
+  theme: 'dark', extraItems: projItems,
+  onPick: item => { S.armed = item; S.ghost = null; cv.style.cursor = item ? 'copy' : ''; if (item) S.sel = null;
+    if (item && innerWidth < 640 && !S.keepOpen) pal.minimize(true);     // Handy: Plan freigeben zum Antippen
+    draw(); status(); },
+  onDragMove: (item, x, y) => { S.ghost = { item, ...centered(item, x, y) }; draw(); },
+  onDragEnd: () => { S.ghost = null; draw(); },
   onDrop: (item, x, y) => put(item, x, y),
 });
-cv.addEventListener('pointerup', e => { if (armed) put(armed, e.clientX, e.clientY); });
-document.getElementById('open').addEventListener('click', () => pal.toggle());
-// composedPath: das Suchfeld liegt im Shadow DOM, e.target waere nur der Host
-addEventListener('keydown', e => { const t = e.composedPath()[0]; if (e.key.toLowerCase() === 'm' && !/INPUT|TEXTAREA/.test(t.tagName || '')) pal.toggle(); });
-addEventListener('resize', resize); resize();
+document.getElementById('open').addEventListener('click', () => { if (pal.visible && pal.minimized) pal.minimize(false); else pal.toggle(); fit(); draw(); });
+document.getElementById('undo').addEventListener('click', doUndo);
+addEventListener('keydown', e => {
+  const path = e.composedPath(), t = path[0];
+  if (/INPUT|TEXTAREA/.test(t.tagName || '') || path.includes(pal.el)) return;     // Tasten im Fenster behandelt die Palette
+  const k = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); doUndo(); return; }
+  if (k === 'm') { pal.toggle(); fit(); draw(); }
+  if (k === 'escape') { if (S.armed) pal.clearSelection(); else { S.sel = null; draw(); status(); } }
+  if (k === 'r') { if (S.armed) pal.rotate(); else rotSel(); }
+  if (k === 'delete' || k === 'backspace') delSel();
+  if (k === 'd') dupSel();
+});
+
+// ---- Stockwerke ----
+const lvBox = document.getElementById('lvls');
+for (const L of LEVELS) { const b = document.createElement('button'); b.type = 'button'; b.textContent = L.name; b.title = L.role || '';
+  b.addEventListener('click', () => { S.lvl = L.name; S.sel = null; [...lvBox.children].forEach(c => c.setAttribute('aria-pressed', String(c.textContent === S.lvl))); fit(); draw(); status(); });
+  lvBox.appendChild(b); }
+[...lvBox.children].forEach(c => c.setAttribute('aria-pressed', String(c.textContent === S.lvl)));
+
+// Paletten-Fenster aendert Groesse/Lage (ein-/ausklappen, ziehen) -> Plan neu einpassen
+new ResizeObserver(() => { fit(); draw(); }).observe(pal.el.shadowRoot.querySelector('.win'));
+function resize(){ const d = Math.min(devicePixelRatio, 2); cv.width = innerWidth * d; cv.height = innerHeight * d; fit(); draw(); }
+addEventListener('resize', resize); resize(); status();
+window.__demo = { S, get placed(){ return placed; }, pal };
 </script>
 </body>
 </html>

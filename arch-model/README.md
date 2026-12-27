@@ -143,30 +143,48 @@ Sanitärsymbole, Massketten, Massstab und Plankopf.
 ## Möbel-Palette für den Grundriss-Editor
 
 `editor-addon/moebel-palette.js` ist ein schwebendes Fenster für einen beliebigen
-Web-Editor: 29 Möbel/Objekte in Kategorien (Bar, Küche, Wohnen, Büro, Bad, Technik, Bau),
-Suche, Vorschaubilder umschaltbar **3D** (Iso-Ansicht) / **Plan** (Draufsicht-Symbol).
-Klick = wählen, Kachel aus dem Fenster in den Plan ziehen = platzieren. Fenster verschiebbar,
-einklappbar (Doppelklick auf Titel), Position gemerkt, am Handy als Leiste unten.
-Läuft im Shadow DOM, beisst sich also nicht mit dem CSS des Editors.
+Web-Editor (ein File, keine Abhängigkeiten, Shadow DOM: beisst sich nicht mit dem Editor-CSS).
+
+- 29 Möbel/Objekte in Kategorien (Bar, Küche, Wohnen, Büro, Bad, Technik, Bau) plus
+  **Projekt**: die echten Objekte aus `house.json` (Bar, Backbar, DJ-Booth, Küchen, Waschmaschine …)
+  über `itemsFromHouse(house)`.
+- Vorschaubilder umschaltbar **3D** (Iso) / **Plan** (Draufsicht-Symbol).
+- Gewähltes Objekt: **Breite/Tiefe/Höhe anpassen** (5-cm-Schritte, wird pro Objekt gemerkt, Punkt
+  auf der Kachel = angepasst, „Standard“ setzt zurück), **⟳ 90° drehen** (Taste R), **★ Favorit**.
+- Chips **★ Favoriten** und **Zuletzt** (die letzten 8) erscheinen automatisch.
+- Klick = wählen (Werkzeug scharf), Kachel in den Plan ziehen = platzieren, mit Live-Vorschau
+  über `onDragMove`/`onDragEnd`. Pfeiltasten wandern durch die Kacheln.
+- Fenster verschiebbar, einklappbar (Doppelklick auf Titel; eingeklappt zeigt der Titel das
+  gewählte Objekt), Position gemerkt; am Handy als Leiste unten.
 
 ```html
 <script type="module">
-  import { createMoebelPalette } from './moebel-palette.js';
+  import { createMoebelPalette, itemsFromHouse } from './moebel-palette.js';
   const pal = createMoebelPalette({
-    onPick: item => { /* Fixture-Werkzeug mit item scharf schalten (item = null: abgewählt) */ },
-    onDrop: (item, clientX, clientY) => { /* Bildschirm-px -> Planmeter umrechnen, item platzieren */ },
-    // theme: 'dark' | 'light'  (Standard: folgt dem System)
-    // items: [...]             (eigener Katalog, gleiches Format wie DEFAULT_ITEMS)
+    extraItems: itemsFromHouse(house),          // optional, Kategorie "Projekt"
+    onPick: item => { /* Fixture-Werkzeug mit item scharf schalten (null = abgewählt) */ },
+    onDragMove: (item, x, y) => { /* Vorschau-Rechteck an Bildschirm-px x/y zeichnen */ },
+    onDragEnd: (item, dropped) => { /* Vorschau weg */ },
+    onDrop: (item, x, y) => { /* px -> Planmeter, item platzieren (5-cm-Raster) */ },
+    // theme: 'dark' | 'light'   items: [...] eigener Katalog
   });
-  // pal.toggle(), pal.hide(), pal.selected, pal.clearSelection()
-  // Alternativ ohne Callbacks: document.addEventListener('moebel:drop', e => e.detail)
+  // pal.toggle() · pal.minimize(true) · pal.rotate() · pal.selected · pal.clearSelection()
+  // ohne Callbacks: document.addEventListener('moebel:drop' | 'moebel:pick' | 'moebel:dragmove', e => e.detail)
 </script>
 ```
 
-`item = { id, name, cat, w, d, h, parts }` in Metern (w = Breite x, d = Tiefe, h = Höhe).
-`parts` sind einfache Quader/Zylinder/Kugeln. Daraus zeichnet `thumbnail(item, {mode})`
-die Vorschau, und dein Editor kann dieselben Teile als 3D-Modell bauen.
-Demo: `python3 arch-model/serve.py` → `http://localhost:8000/editor-addon/demo.html`.
+`item = { id, name, cat, w, d, h, rot, parts }` in Metern. Übergeben wird immer die angepasste
+Variante: eigene Masse und Drehung sind eingerechnet (`w`/`d` nach der Drehung, `rot` in Grad).
+`parts` sind einfache Quader/Zylinder/Kugeln (`y` = Unterkante); daraus zeichnet
+`thumbnail(item, {mode})` die Vorschau, und der Editor kann dieselben Teile als 3D-Meshes bauen.
+Hilfsfunktionen: `resizeItem`, `rotateItem`, `variant`.
+
+**Demo** (`editor-addon/demo.html`): Mini-Grundriss-Editor mit den echten Stockwerken aus
+`house.json` (Räume, Innenwände mit Türen, Wendeltreppe, Stützen, Bestand gelb umrandet).
+Platzieren, verschieben (ziehen), drehen (R / ⟳), duplizieren (D / ⧉), löschen (Entf / 🗑),
+Rückgängig (Ctrl+Z / ↶), Stockwerk wechseln. Am Handy klappt das Fenster nach dem Wählen ein,
+dann in den Plan tippen.
+Lokal: `python3 arch-model/serve.py` → `http://localhost:8000/editor-addon/demo.html`.
 
 ---
 
